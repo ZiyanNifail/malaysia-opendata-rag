@@ -1,0 +1,25 @@
+name: Ingest data.gov.my catalogue
+# Runs the ingestion job in GitHub's cloud. Add EMBED_API_KEY and DATABASE_URL as repository secrets.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 2 * * 0"   # weekly: picks up newly published datasets
+jobs:
+  ingest:
+    runs-on: ubuntu-latest
+    env:
+      EMBED_API_KEY: ${{ secrets.EMBED_API_KEY }}
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      EMBED_BASE_URL: ${{ vars.EMBED_BASE_URL || 'https://api.voyageai.com/v1' }}
+      EMBED_MODEL: ${{ vars.EMBED_MODEL || 'voyage-3.5-lite' }}
+      EMBED_DIM: ${{ vars.EMBED_DIM || '1024' }}
+      VECTOR_STORE: pgvector
+      COLLECTION: datagovmy_catalogue
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python -m app.ingest
