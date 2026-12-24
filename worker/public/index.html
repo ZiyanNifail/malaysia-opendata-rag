@@ -5,68 +5,79 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>DataMY: ask Malaysian official statistics</title>
   <meta name="description" content="Ask a question about Malaysia in English or Malay. DataMY finds the right official dataset on data.gov.my, reads it live and shows the rows behind the answer.">
-  <meta name="theme-color" content="#0b2f7a">
+  <meta name="theme-color" content="#ffd400">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="preload" href="/fonts/atkinson-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/schibsted-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/site.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body data-app="datamy" data-unit="datasets">
-  <header class="field">
-    <div class="bar">
-      <h1><a href="/">DataMY</a></h1>
-      <p id="stats"></p>
-      <details id="apps" hidden>
-        <summary>More apps</summary>
-        <ul></ul>
-      </details>
-    </div>
-    <form id="ask">
-      <label for="question">Ask about Malaysia in English or Malay</label>
-      <textarea id="question" name="question" rows="1" minlength="3" maxlength="1000" required
-        enterkeyhint="send" placeholder="Type your question"></textarea>
-      <div class="controls">
-        <label class="pick" hidden>Category <select name="category"><option value="">Any category</option></select></label>
-        <button id="submit">Ask</button>
-      </div>
-    </form>
-    <div class="progress" hidden></div>
+  <header id="rail">
+    <h1><a href="/">DataMY</a></h1>
+    <fieldset id="topics" form="ask" hidden>
+      <legend class="hush">Search in</legend>
+    </fieldset>
+    <details id="apps" hidden>
+      <summary>More apps</summary>
+      <ul></ul>
+    </details>
   </header>
 
-  <main>
-    <noscript><p class="notice">This page needs JavaScript to send your question.</p></noscript>
-    <section id="start">
-      <h2>Questions to try</h2>
-      <ul class="examples">
-        <li><button type="button">What was Malaysia's headline inflation rate in the latest month, and how does it compare with a year ago?</button></li>
-        <li><button type="button">Which state had the highest unemployment rate in the latest data?</button></li>
-        <li><button type="button">How has the RON95 petrol price changed over the past year?</button></li>
-        <li><button type="button" lang="ms">Berapakah jumlah penduduk Selangor mengikut data terkini?</button></li>
-      </ul>
-    </section>
-    <div id="result" hidden>
-      <article aria-labelledby="status">
-        <p id="status" role="status"></p>
-        <div id="answer" class="prose"></div>
-        <div id="tables"></div>
-        <div id="notice" class="notice" role="alert" hidden></div>
-        <button id="copy" type="button" class="quiet" hidden>Copy answer</button>
-      </article>
-      <aside id="sources" aria-label="Sources" hidden>
-        <h2>Sources</h2>
-        <ol id="cited"></ol>
-        <details id="uncited" hidden>
-          <summary></summary>
-          <ol></ol>
-        </details>
-      </aside>
-    </div>
-  </main>
+  <div id="desk">
+    <form id="ask">
+      <label for="question">Ask about Malaysia in English or Malay</label>
+      <div class="box">
+        <textarea id="question" name="question" rows="1" minlength="3" maxlength="1000" required
+          enterkeyhint="send" placeholder="Type your question"></textarea>
+        <button id="submit">Ask</button>
+      </div>
+      <div class="progress" hidden></div>
+    </form>
 
-  <footer>
-    <p>Data from the <a href="https://data.gov.my/data-catalogue">data.gov.my</a> Open API. Data and information are subject to the Malaysian Government Open Data Terms of Use 1.0. Not an official government service.</p>
-    <p>Answers are written by AI and can be wrong. Check the linked source before you rely on one.</p>
-  </footer>
+    <main>
+      <noscript><p class="notice">This page needs JavaScript to send your question.</p></noscript>
+      <section id="start">
+        <h2>Every figure comes from rows read live on data.gov.my</h2>
+        <ul class="examples" aria-label="Questions to try">
+          <li><button type="button">What was Malaysia's headline inflation rate in the latest month, and how does it compare with a year ago?</button></li>
+          <li><button type="button">Which state had the highest unemployment rate in the latest data?</button></li>
+          <li><button type="button">How has the RON95 petrol price changed over the past year?</button></li>
+          <li><button type="button" lang="ms">Berapakah jumlah penduduk Selangor mengikut data terkini?</button></li>
+        </ul>
+      </section>
+      <div id="result" hidden>
+        <article aria-label="Answer">
+          <p id="status" role="status"></p>
+          <div id="answer" class="prose"></div>
+          <figure id="chart" hidden></figure>
+          <div id="notice" class="notice" role="alert" hidden></div>
+          <button id="copy" type="button" class="quiet" hidden>Copy answer</button>
+          <div id="wide"></div>
+        </article>
+        <div id="side">
+          <section id="steps" hidden>
+            <h2>How this was found</h2>
+            <ol></ol>
+          </section>
+          <div id="tables"></div>
+          <aside id="sources" aria-label="Datasets" hidden>
+            <h2>Datasets</h2>
+            <ol id="cited"></ol>
+            <details id="uncited" hidden>
+              <summary></summary>
+              <ol></ol>
+            </details>
+          </aside>
+        </div>
+      </div>
+    </main>
+
+    <footer>
+      <p id="stats"></p>
+      <p>Data from the <a href="https://data.gov.my/data-catalogue">data.gov.my</a> Open API. Data and information are subject to the Malaysian Government Open Data Terms of Use 1.0. Not an official government service.</p>
+      <p>Answers are written by AI and can be wrong. Check the linked source before you rely on one.</p>
+    </footer>
+  </div>
 </body>
 </html>
