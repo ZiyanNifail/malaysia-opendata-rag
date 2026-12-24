@@ -1,118 +1,100 @@
-# DataMY Agent: agentic RAG over Malaysia's official open data
+# DataMY: ask Malaysian official statistics
 
-Ask a question about Malaysia in English or Malay ("Which state had the highest unemployment last quarter?") and an AI agent finds the right official dataset on data.gov.my, queries it live, does the arithmetic and answers with its sources. Built for analysts, journalists, consultants and SMEs who need numbers they can trace back to a government source.
+Ask a question about Malaysia in English or Malay. DataMY finds the right official dataset on data.gov.my, reads its rows live and answers with the figures, showing the rows it used and a link to the dataset.
 
-> "How has the RON95 petrol price changed over the past year?" → the agent searches the catalogue, queries the fuel price dataset for the last 12 months sorted by date, and answers with the first and latest prices, the change, and a link to the data.
+**Live:** https://datamy.ziyannifail1011.workers.dev
 
-![stack](https://img.shields.io/badge/FastAPI-Claude%20tool%20use-0b4ea2) ![stack](https://img.shields.io/badge/Supabase-pgvector-3ecf8e) ![license](https://img.shields.io/badge/license-MIT-blue)
-
-## What it shows
-
-| Technique | Where |
-|---|---|
-| **Agentic RAG with tool use**: Claude decides what to look up, in what order, through a manual tool-use loop | `app/agent.py` → `DataAgent.answer` |
-| **Retrieval as a tool**: the dataset catalogue is embedded in pgvector and exposed as `search_catalogue` | `app/agent.py`, `app/sources.py` |
-| **Live API as a tool**: `query_dataset` turns the model's filters, date ranges, sorting and column choices into data.gov.my API calls | `app/sources.py` → `query_dataset` |
-| **Guardrails on model-written inputs**: every id, column, date and filter is validated before it reaches the API; errors go back to the model so it can correct itself | `app/sources.py`, `DataAgent.run_tool` |
-| **Budgets that respect the source**: at most 3 live queries per question, an hour-long response cache, a step cap that forces a final answer | `app/agent.py`, `app/sources.py` |
-| **Refusal fallback and refusal handling** (server-side fallbacks), thinking blocks passed back unchanged between turns | `app/agent.py`, `app/llm.py` |
-| **Citations by dataset**: each dataset gets a reference number when the agent first sees it; the UI shows the ones cited or queried | `app/agent.py` → `Session` |
-
-## Architecture
-
-```mermaid
-flowchart LR
-    subgraph Ingestion [GitHub Actions, weekly]
-        A[data.gov.my catalogue<br/>id=datasets] --> C[Embeddings API]
-        C --> D[(Supabase Postgres<br/>pgvector)]
-    end
-    subgraph Serving [Render web service]
-        U[Browser UI] --> F[FastAPI]
-        F --> G[Claude agent loop]
-        G -->|search_catalogue| D
-        G -->|query_dataset| L[data.gov.my live API<br/>cached 1 h]
-        G -->|answer with numbers + refs| U
-    end
-```
-
-## Tech stack
-
-Python 3.12 · FastAPI · Anthropic Claude with tool use (`claude-sonnet-5-5`, configurable) · Voyage AI embeddings (or OpenAI / Gemini) · Supabase Postgres + pgvector · data.gov.my Open API · Docker · Render · GitHub Actions · pytest
-
-## Data source and licence
-
-- **data.gov.my Open API** (`https://api.data.gov.my/data-catalogue`), Malaysia's official open data portal. No key is needed. The catalogue of datasets is itself available as dataset `datasets`, which is what gets embedded.
-- Data and information are subject to the **Malaysian Government Open Data Terms of Use 1.0**. Commercial use is allowed with attribution; every answer names data.gov.my and includes that statement. This project is not an official government service.
-- The API allows **4 requests per minute**. The agent caps live queries per question and caches responses for an hour; a busy public deployment will still hit the limit, so treat this as a demo.
-
-## Deploy it (all cloud, free tiers)
-
-1. **Database**: create a free [Supabase](https://supabase.com) project and copy the *transaction pooler* connection string (Project Settings → Database). The app creates the `vector` extension, table and indexes on first run.
-2. **Keys**: get an [Anthropic API key](https://console.anthropic.com) and a [Voyage AI](https://www.voyageai.com) key (or use OpenAI / Gemini embeddings, see `.env.example`).
-3. **Index the catalogue**: in your GitHub repo add secrets `EMBED_API_KEY` and `DATABASE_URL`, then run **Actions → Ingest data.gov.my catalogue → Run workflow**. It makes one API call and embeds every catalogue entry.
-4. **Serve**: on [Render](https://render.com) choose *New → Blueprint*, pick this repo (it reads `render.yaml`), and fill in `ANTHROPIC_API_KEY`, `EMBED_API_KEY` and `DATABASE_URL`.
-5. Open the Render URL and ask about Malaysia.
-
-The same Docker image also runs on Railway, Fly.io, Google Cloud Run or Azure Container Apps. One Supabase project can host this table and the MedLabel and RegRadar tables side by side.
-
-## Run locally (optional)
-
-```bash
-cp .env.example .env          # fill in keys
-pip install -r requirements.txt
-python -m app.ingest
-uvicorn app.main:app --reload # http://localhost:8000
-```
-
-Without a Claude key (`LLM_PROVIDER=echo`) the app runs in offline mode and lists the datasets it would start from, with no live queries.
-
-## API
-
-| Method | Path | Body | Returns |
-|---|---|---|---|
-| `POST` | `/api/ask` | `{"question": "...", "filters": {"category": "Labour"}}` | `{"answer", "sources": [...]}` |
-| `POST` | `/api/ask/stream` | same | SSE events `sources`, `token`, `done` after the agent finishes |
-| `GET` | `/api/options/category` | | catalogue categories |
-| `GET` | `/api/stats` | | number of catalogue entries indexed |
-| `GET` | `/docs` | | interactive OpenAPI docs |
-
-## Example questions
+Questions to try:
 
 - What was Malaysia's headline inflation rate in the latest month, and how does it compare with a year ago?
 - Which state had the highest unemployment rate in the latest data?
 - How has the RON95 petrol price changed over the past year?
 - Berapakah jumlah penduduk Selangor mengikut data terkini?
 
-## Configuration
+This is a demo and not an official government service.
 
-All settings are environment variables; see [`.env.example`](.env.example). Key ones: `CLAUDE_MODEL`, `CLAUDE_EFFORT` (default `medium` here, since the agent plans several steps), `CLAUDE_FALLBACKS`, `EMBED_BASE_URL`, `EMBED_MODEL`, `EMBED_DIM`, `DATABASE_URL`, `TOP_K` (catalogue results per search), `RATE_LIMIT_PER_MINUTE`.
+## How it works
+
+```mermaid
+flowchart LR
+    subgraph weekly [GitHub Actions, weekly, Python]
+        A[data.gov.my catalogue] --> B[One description per dataset] --> C[Embed with bge-m3]
+    end
+    C --> D[(Postgres with pgvector)]
+    subgraph worker [Cloudflare Worker, TypeScript]
+        U[Page] --> S[Find datasets] --> M[Hosted language model] --> U
+        M <--> Q[Read rows]
+    end
+    S <--> D
+    Q <--> L[data.gov.my Open API, live]
+```
+
+- **The index holds descriptions, not figures.** For each dataset it stores what the data is about, its columns with their units and possible values, and the names of numeric codes. The figures are read from the API when you ask.
+- **The first search is made in code** with your own words. The ten closest datasets, by meaning and by shared words, go to the model, which picks one, or searches again with other words. If nothing is close enough, the page says so and no model is called.
+- **The model asks, the code checks.** Columns, dates, limits and filters are checked before a query is sent, and only datasets in the index can be read. A mistake goes back to the model with what is allowed.
+- **A category you choose always holds.** It is applied in the search and checked again for every dataset the model asks for.
+- **The newest date comes from the rows.** The catalogue's own dates are sometimes ahead of what the API serves, so the page never shows them.
+- **No figure without data.** If the model answers before it has read any rows, it is sent back once to read them. If it still has none, only a plain statement that there is no data is shown.
+- **Limits per question:** eight steps, three tables, eight requests to data.gov.my and two minutes. When time runs short, the model answers from the rows it has. Rows are kept for an hour in the memory of a running Worker, because the API allows only four requests a minute.
+- **Answers** come from low-cost hosted models on Cloudflare Workers AI.
+
+### Datasets the API cannot serve
+
+Some datasets on data.gov.my are marked as not available through the API. In December 2026 there were 47 of them: 43 were missing from the API and four still had an older copy. Each weekly run asks the API about these and leaves out the missing ones. The older copies stay, marked as such, because one can be the only source for a question: population by state ends in 2023 there. `population_district` is listed as available but has no rows, so it is left out too.
+
+Checking every dataset takes nearly two hours at four requests a minute, so a normal run does not do it. Start the workflow with "check_all" to do so. The log names any other dataset without rows, to add to `KNOWN_EMPTY` in `app/sources.py`.
+
+## Data source and licence
+
+- [data.gov.my](https://data.gov.my/data-catalogue), Malaysia's official open data portal, through its [Open API](https://developer.data.gov.my). No key is needed.
+- Data and information are subject to the Malaysian Government Open Data Terms of Use 1.0, and every answer based on data says so.
+- Dataset descriptions come from the portal's public [metadata repository](https://github.com/data-gov-my/datagovmy-meta), which is MIT licensed.
+
+## Set it up yourself
+
+You need a [Supabase](https://supabase.com) project, a [Cloudflare](https://dash.cloudflare.com) account and Node 24.
+
+1. **Database.** Run `db/schema.sql` in the Supabase SQL editor. It creates the table, the read functions the site uses, and a role named `rag_ingest` that can write to this table only. Give that role a login and a password of your own:
+   `alter role rag_ingest login password '...';`
+2. **Index.** Add these repository secrets on GitHub, then run the workflow "Update the index" from the Actions tab. It also runs every Sunday at 02:00 UTC, and takes about 15 minutes because of the API's rate limit. GitHub pauses scheduled workflows in a public repository after 60 days without a commit; the Actions tab then shows a button to turn them on again.
+   - `DATABASE_URL`: the session pooler connection string (port 5432) for `rag_ingest`, in the form `postgresql://rag_ingest.<project-ref>:<password>@<pooler host>:5432/postgres`
+   - `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`: the token needs the "Workers AI: Read" permission
+3. **Site.** Put your project's address in `SUPABASE_URL` in `worker/wrangler.jsonc`, then:
+
+   ```bash
+   cd worker
+   npm ci
+   npx wrangler secret put SUPABASE_KEY   # the publishable key, not the secret one
+   npm run deploy
+   ```
+
+To run it on your own machine, copy `.env.example` to `.env` for ingestion and `worker/.dev.vars.example` to `worker/.dev.vars` for the site:
+
+```bash
+pip install -r requirements.txt
+python -m app.ingest
+cd worker && npm run dev   # uses your Cloudflare account for the models
+```
+
+Every run reads the whole catalogue, so a dataset that is withdrawn also leaves the index. If the catalogue or the API fails, the run stops before it changes anything.
 
 ## Tests
 
 ```bash
-pip install -r requirements-dev.txt
-pytest -q                     # offline: mocked data.gov.my API and a scripted model
+pip install -r requirements-dev.txt && pytest -q
+cd worker && npm ci && npm run check && npm test
 ```
 
-The agent tests replay a scripted conversation (search → query → answer) to check tool dispatch, the query budget, error handling, refusals and the step limit without calling any API.
+Both run offline. The Worker tests play whole questions through with a scripted model and a pretend API, and apply `db/schema.sql` to an in-memory Postgres. Set `TEST_DATABASE_URL` to an empty Postgres with pgvector to test the Python storage code against a real one, as CI does.
 
-## Project layout
+## Limits
 
-```
-app/
-  agent.py       tool definitions + agent loop + citation tracking
-  sources.py     data.gov.my client: catalogue ingest + validated live queries
-  store.py       pgvector / Qdrant / in-memory adapters
-  embeddings.py  OpenAI-compatible embeddings client
-  llm.py         Claude client (Anthropic SDK)
-  web.py, main.py, static/index.html
-tests/
-```
+- Answers are written by a small language model. It can pick a dataset that does not fit, misread a column or get a sum wrong. The rows it read are shown so you can check them.
+- The API allows four requests a minute, and all visitors share that. On a busy day some questions will fail with a message to try again.
+- A question gets at most three tables of up to 100 rows, so comparisons across many datasets or long daily series do not fit.
+- It answers from data.gov.my only. Statistics published elsewhere are not covered.
+- For a few datasets the catalogue names columns that the rows do not have. The real ones are used once the first rows are read.
 
-## Limitations
+## Licence
 
-The agent can pick the wrong dataset or column; every answer lists the datasets it used so you can check. The 4 requests per minute API limit caps how many people can use one deployment at once.
-
-## License
-
-MIT for the code. Data from data.gov.my, subject to the Malaysian Government Open Data Terms of Use 1.0.
+MIT for the code. The fonts in `worker/public/fonts` have their own licence, included there. The data is subject to the terms named above.

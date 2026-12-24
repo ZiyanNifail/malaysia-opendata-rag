@@ -1,0 +1,3 @@
+/* DataMY's colours. Everything else is in styles.css, which all five apps share. */
+:root { --field: #0b2f7a; --on-field: #fff; --button: #ffcc00; --on-button: #0b2f7a; --accent: #0b4ea2; --mark: #dce8fa; }
+@media (prefers-color-scheme: dark) { :root { --field: #0b2a66; --accent: #9cc0ff; --mark: #21407a; } }
