@@ -1,156 +1,215 @@
-"""data.gov.my Open API (https://developer.data.gov.my).
+"""The data.gov.my catalogue: what each dataset holds, and whether the Open API can serve it.
 
-The catalogue of datasets is itself a dataset (`id=datasets`). It is embedded for retrieval; the
-agent then queries individual datasets live through the same API, so numbers are always current.
+data.gov.my publishes the description behind every dataset page, column by column, as one JSON file per
+dataset in https://github.com/data-gov-my/datagovmy-meta. Its list of ids is the same as the API's own
+catalogue (`id=datasets`), which has no columns or units. One download fetches all of it.
 
-Licence: Malaysian Government Open Data Terms of Use 1.0. Commercial use is allowed; the source
-must be cited and this statement included: "Data and information are subject to the Malaysian
-Government Open Data Terms of Use 1.0". The API allows 4 requests per minute, so live queries are
-cached and each question may make only a few of them.
+The figures are not indexed: the Worker reads them live from https://api.data.gov.my.
+
+Licence of the data: Malaysian Government Open Data Terms of Use 1.0. The metadata files are MIT licensed.
 """
 from __future__ import annotations
 
+import calendar
+import io
+import json
 import logging
 import re
+import tarfile
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 import httpx
 
+from .chunking import clean
+from .http import request_with_retry
 from .pipeline import Document
 from .store import Chunk
 
-log = logging.getLogger(__name__)
-API = "https://api.data.gov.my/data-catalogue"
-CATALOGUE_ID = "datasets"
-TERMS_STATEMENT = "Data and information are subject to the Malaysian Government Open Data Terms of Use 1.0"
-MAX_ROWS = 100
-_ID = re.compile(r"^[a-z0-9_]{2,80}$")
-_COL = re.compile(r"^[A-Za-z0-9_]{1,64}$")
-_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+log = logging.getLogger("app.sources")
+API = "https://api.data.gov.my/data-catalogue/"
+ARCHIVE = "https://codeload.github.com/data-gov-my/datagovmy-meta/tar.gz/refs/heads/main"
+PAGE = "https://data.gov.my/data-catalogue/"
+API_PAUSE = 15.0  # the API allows 4 requests a minute
+#: Datasets the API holds no rows for although data.gov.my lists them as available. `--check-all` looks for more.
+KNOWN_EMPTY = frozenset({"population_district"})
+
+_FILE = re.compile(r"^[^/]+/data-catalogue/([^/]+)\.json$")
+_ID = re.compile(r"^[a-z0-9]+(?:[_-][a-z0-9]+)*$")
+_TYPE = re.compile(r"^\s*\[([^\]]+)\]\s*")
+_LINK = re.compile(r"\[([^\]]+)\]\(https?://[^)\s]+\)")
+# The years in a description are those of the download on the website. The API's copy can stop earlier, so
+# the only dates shown to visitors are the ones in the rows that were read.
+_YEARS = re.compile(r",?\s+from \d{4} to (?:\d{4}|the present(?: day)?)\b")
+_PREVIEW = re.compile(r"[^.]*\bpreview\b[^.]*\.")
+_NEXT_SENTENCE = re.compile(r"(?<=[a-z0-9)%'])(?<!\bi\.e)(?<!\be\.g)\.\s+(?=[A-Z])")
+_CODE = re.compile(r"^\d{1,5}$")
+_AS_OF = re.compile(r"^(\d{4})(?:-(?:Q([1-4])|(\d{2})))?")
+FREQUENCIES = {"ANNUAL": "yearly"}
 
 
-class DataGovMyError(Exception):
-    pass
+def make_client(transport: httpx.BaseTransport | None = None) -> httpx.Client:
+    return httpx.Client(headers={"User-Agent": "rag-ingest/1.0"}, timeout=60, follow_redirects=True, transport=transport)
 
 
-CACHE_SECONDS = 3600
-_cache: dict[tuple, tuple[float, list[dict]]] = {}
+def fetch_metadata(client: httpx.Client) -> dict[str, dict]:
+    """Every dataset's metadata file, by dataset id."""
+    resp = request_with_retry(client, "GET", ARCHIVE)
+    if resp.is_error:
+        raise RuntimeError(f"The catalogue download failed with HTTP {resp.status_code}")
+    found = {}
+    with tarfile.open(fileobj=io.BytesIO(resp.content), mode="r:gz") as archive:
+        for member in archive:
+            match = _FILE.match(member.name)
+            if match and member.isfile():
+                found[match[1]] = json.load(archive.extractfile(member))
+    if not found:
+        raise RuntimeError("The catalogue download holds no datasets. Its layout may have changed.")
+    return found
 
 
-def dataset_url(dataset_id: str) -> str:
-    """Live API view of the dataset (dataset pages on data.gov.my use different slugs than API ids)."""
-    return f"{API}?id={dataset_id}&limit=10"
-
-
-def make_client(timeout: float = 30) -> httpx.Client:
-    return httpx.Client(headers={"User-Agent": "datamy-agent/1.0"}, timeout=timeout, follow_redirects=True)
-
-
-def fetch_catalogue(client: httpx.Client) -> list[dict]:
-    resp = client.get(API, params={"id": CATALOGUE_ID})
-    resp.raise_for_status()
-    rows = resp.json()
-    if not isinstance(rows, list):
-        raise DataGovMyError(f"unexpected catalogue response: {str(rows)[:200]}")
-    return rows
-
-
-def catalogue_to_document(row: dict) -> Document | None:
-    ds_id = str(row.get("id", "")).strip()
-    title = (row.get("title_en") or row.get("title") or "").strip()
-    if not _ID.match(ds_id) or not title:
+def newest_row(client: httpx.Client, dataset_id: str, meta: dict) -> dict | None:
+    """The newest row the API has for a dataset, or None when it cannot serve it."""
+    date = next((f["name"] for f in meta["fields"] if _is_date(f)), None)
+    params = {"id": dataset_id, "limit": 1, **({"sort": f"-{date}"} if date else {})}
+    resp = request_with_retry(client, "GET", API, params=params)
+    # A dataset without rows has no columns either, so the API refuses to sort it.
+    if resp.status_code == 404 or (resp.status_code == 400 and "Valid columns: []" in resp.text):
         return None
-    meta = {
-        "dataset_id": ds_id,
-        "category": row.get("category_en") or "",
-        "subcategory": row.get("subcategory_en") or "",
-        "source": row.get("source") or "",
-        "frequency": row.get("frequency") or "",
-        "geography": row.get("geography") or "",
-        "coverage": f"{row.get('dataset_begin') or '?'} to {row.get('dataset_end') or 'present'}",
+    if resp.is_error:
+        raise RuntimeError(f"data.gov.my answered HTTP {resp.status_code} for {dataset_id}")
+    rows = resp.json()
+    return rows[0] if rows else None
+
+
+def fetch_documents(client: httpx.Client, *, check_all: bool = False,
+                    sleep: Callable[[float], None] = time.sleep) -> Iterator[Document]:
+    """Yield one document for each dataset the API can serve.
+
+    Asking the API about all of them takes nearly two hours at its rate limit, so a normal run asks only
+    about the doubtful ones. Those marked `exclude_openapi` are no longer updated in the API: most are gone,
+    but for a few it still returns an old copy, sometimes the only source for a question."""
+    catalogue = fetch_metadata(client)
+    skipped, old_copies = [], []
+    for dataset_id, meta in sorted(catalogue.items()):
+        if not _ID.match(dataset_id):
+            raise RuntimeError(f"Unexpected dataset id {dataset_id!r}: the Worker would refuse to query it.")
+        row, excluded = None, meta["exclude_openapi"]
+        if check_all or excluded or dataset_id in KNOWN_EMPTY:
+            row = newest_row(client, dataset_id, meta)
+            sleep(API_PAUSE)
+            if row is None:
+                skipped.append(dataset_id)
+                if not excluded and dataset_id not in KNOWN_EMPTY:
+                    log.warning("the API has no rows for %s: add it to KNOWN_EMPTY", dataset_id)
+                continue
+        if excluded:
+            old_copies.append(dataset_id)
+        yield to_document(dataset_id, meta, old_row=row if excluded else None)
+    log.info("the catalogue has %d datasets", len(catalogue))
+    log.info("%d have no rows in the API and were left out: %s", len(skipped), ", ".join(skipped))
+    log.info("%d are old copies: %s", len(old_copies), ", ".join(old_copies))
+
+
+def to_document(dataset_id: str, meta: dict, old_row: dict | None = None) -> Document:
+    """`old_row` is a row of the old copy the API still serves of a dataset it no longer updates."""
+    place = next(c for c in meta["site_category"] if c["site"] == "datagovmy")
+    title = clean(meta["title_en"])
+    columns = [column(f) for f in meta["fields"]]
+    frequency = FREQUENCIES.get(meta["frequency"], meta["frequency"].lower())
+    if frequency == "yearly" and any(_is_date(f) and "reporting month" in f["description_en"].lower() for f in meta["fields"]):
+        frequency = "monthly"  # updated once a year, with a row for each month
+    newest = meta["data_as_of"]
+    if old_row is not None:
+        columns = columns_of_row(columns, old_row)
+        newest = str(old_row.get("date", ""))
+    details = {
+        "dataset_id": dataset_id,
+        "category": place["category_en"],
+        "agency": ", ".join(meta["data_source"]),
+        "frequency": frequency,
+        "geography": ", ".join(meta["geography"]).lower(),
+        "about": describe(meta["description_en"]),
+        "columns": columns,
+        "codes": code_labels(meta["translations_en"]),
+        "data_to": period(newest, frequency),
+        "old_copy": old_row is not None,
     }
-    lines = [f"Dataset: {title}", f"Category: {meta['category']} > {meta['subcategory']}",
-             f"Source agency: {meta['source']}", f"Frequency: {meta['frequency']}",
-             f"Geography: {meta['geography']}", f"Demography: {row.get('demography') or ''}",
-             f"Coverage: {meta['coverage']}", f"Dataset id: {ds_id}"]
-    if row.get("description_en"):
-        lines.insert(1, f"Description: {row['description_en']}")
-    return Document(id=ds_id, title=title, url=dataset_url(ds_id), text="\n".join(lines), metadata=meta)
+    text = "\n".join(filter(None, [
+        f"{title} | {place['category_en']}",
+        details["about"],
+        clean(meta["title_ms"]),
+        ", ".join(filter(None, [place["subcategory_en"], frequency, details["geography"]])),
+        "Columns: " + ", ".join(c["title"] for c in columns),
+    ]))
+    return Document(id=dataset_id, title=title, url=PAGE + dataset_id, text=text,
+                    metadata={k: v for k, v in details.items() if v})
 
 
-def fetch_documents(client: httpx.Client | None = None) -> Iterator[Document]:
-    own = client is None
-    client = client or make_client()
-    try:
-        rows = fetch_catalogue(client)
-        log.info("catalogue has %d datasets", len(rows))
-        for row in rows:
-            doc = catalogue_to_document(row)
-            if doc:
-                yield doc
-    finally:
-        if own:
-            client.close()
+def describe(text: str) -> str:
+    return clean(_YEARS.sub("", _PREVIEW.sub("", _LINK.sub(r"\1", text))))
 
 
-def chunk_catalogue_entry(doc: Document) -> list[Chunk]:
+def column(field: dict) -> dict:
+    """A column's name, title and a short explanation with its unit or the values it can hold."""
+    if _is_date(field):
+        return {"name": field["name"], "title": clean(field["title_en"]), "about": "date"}
+    about = _LINK.sub(r"\1", field["description_en"])
+    kind = _TYPE.match(about)
+    kind_of, _, unit = (kind[1] if kind else "").partition(",")
+    about = clean(_TYPE.sub("", about))
+    if kind_of.lower() in ("float", "integer", "numeric"):
+        about = shorten(_NEXT_SENTENCE.split(about)[0], 120)
+        unit = unit.strip().replace("'000", "thousands")
+        about = f"{unit}: {about}" if unit else about
+    else:
+        about = shorten(about, 260)  # this is where the values for totals are named, such as "overall"
+    return {"name": field["name"], "title": clean(field["title_en"]), "about": about}
+
+
+def shorten(text: str, length: int) -> str:
+    return text if len(text) <= length else text[:length].rsplit(" ", 1)[0] + "..."
+
+
+def columns_of_row(columns: list[dict], row: dict) -> list[dict]:
+    """The columns an old copy really has. Labels were different at the time, such as "overall_sex" where the
+    description now says "both", so the values in the row replace the description."""
+    known = {c["name"]: c for c in columns}
+    out = []
+    for name, value in row.items():
+        col = known.get(name, {"name": name, "title": name, "about": ""})
+        if isinstance(value, str) and col["about"] != "date":
+            col = {**col, "about": f"such as '{value}'"}
+        out.append(col)
+    return out
+
+
+def period(as_of: str, frequency: str) -> str:
+    """How far a dataset goes, to the month at most: a day would change at every run and re-embed the text."""
+    match = _AS_OF.match(as_of)
+    if not match:
+        return ""
+    year, quarter, month = match.groups()
+    if frequency == "yearly" or not (quarter or month):
+        return year
+    if frequency == "quarterly" and month:
+        quarter = (int(month) + 2) // 3
+    return f"Q{quarter} {year}" if quarter else f"{calendar.month_name[int(month)]} {year}"
+
+
+def code_labels(translations: dict[str, str]) -> dict[str, str]:
+    """What numeric codes such as division "01" stand for. Other keys label the website's charts, and do not
+    always match the values in the rows."""
+    codes = {k: v for k, v in translations.items() if _CODE.match(k)}
+    return codes if len(codes) >= 3 else {}
+
+
+def _is_date(field: dict) -> bool:
+    about = field["description_en"]
+    kind = _TYPE.match(about)
+    # Some date columns have no [Date] tag. Without a date the newest rows could not be found.
+    return field["name"] == "date" or bool(kind and kind[1].lower() == "date") or "YYYY-MM-DD format" in about
+
+
+def chunk_dataset(doc: Document) -> list[Chunk]:
     return [Chunk(doc.id, doc.text, {**doc.metadata, "title": doc.title, "url": doc.url})]
-
-
-def query_dataset(client: httpx.Client, dataset_id: str, filters: dict | None = None,
-                  contains: dict | None = None, date_column: str | None = None, date_start: str | None = None,
-                  date_end: str | None = None, sort: str | None = None, columns: list[str] | None = None,
-                  limit: int = 20) -> list[dict]:
-    """Query one dataset live. Inputs come from the model, so every value is validated first."""
-    if not _ID.match(dataset_id or ""):
-        raise DataGovMyError("dataset_id must look like 'cpi_headline' (lowercase letters, digits, _)")
-    params: dict[str, str | int] = {"id": dataset_id, "limit": max(1, min(int(limit or 20), MAX_ROWS))}
-
-    def pairs(d: dict | None, single: bool = False) -> str | None:
-        if not d:
-            return None
-        if single and len(d) > 1:
-            raise DataGovMyError("only one 'contains' condition is supported per query")
-        out = []
-        for col, val in d.items():
-            if not _COL.match(str(col)) or any(ch in str(val) for ch in "@,"):
-                raise DataGovMyError(f"invalid filter {col!r}={val!r}")
-            out.append(f"{val}@{col}")
-        return ",".join(out)
-
-    if (f := pairs(filters)):
-        # ifilter (case-insensitive) takes one condition; several go through filter (case-sensitive)
-        params["ifilter" if len(filters) == 1 else "filter"] = f
-    if (c := pairs(contains, single=True)):
-        params["icontains"] = c
-    if date_start or date_end:
-        if not date_column or not _COL.match(date_column):
-            raise DataGovMyError("date_column is required with date_start/date_end")
-        for key, val in (("date_start", date_start), ("date_end", date_end)):
-            if val:
-                if not _DATE.match(val):
-                    raise DataGovMyError(f"{key} must be YYYY-MM-DD")
-                params[key] = f"{val}@{date_column}"
-    if sort:
-        if not all(_COL.match(s.lstrip("-")) for s in sort.split(",")):
-            raise DataGovMyError("sort must be column names, '-' prefix for descending")
-        params["sort"] = sort
-    if columns:
-        if not all(_COL.match(c) for c in columns):
-            raise DataGovMyError("invalid column name")
-        params["include"] = ",".join(columns)
-    key = tuple(sorted(params.items()))
-    if key in _cache and time.time() - _cache[key][0] < CACHE_SECONDS:
-        return _cache[key][1]
-    resp = client.get(API, params=params)
-    if resp.status_code == 429:
-        raise DataGovMyError("data.gov.my rate limit reached; try again in a minute")
-    if resp.status_code >= 400:
-        raise DataGovMyError(f"data.gov.my returned {resp.status_code}: {resp.text[:200]}")
-    data = resp.json()
-    if not isinstance(data, list):
-        raise DataGovMyError(f"unexpected response: {str(data)[:200]}")
-    rows = data[: params["limit"]]
-    _cache[key] = (time.time(), rows)
-    return rows
