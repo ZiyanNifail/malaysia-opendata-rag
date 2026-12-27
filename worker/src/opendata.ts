@@ -307,6 +307,38 @@ export function toTable(dataset: Dataset, rows: Row[], chosen: string[] = []): T
   };
 }
 
+const MAX_TRENDS = 8;
+
+/** How each figure moved from the oldest to the newest row, in words. Rows come newest first, and a model that
+ *  reads them from the top says that a price fell when it rose. So the direction is worked out here. */
+export function trends({ columns, rows, dates }: Table): string[] {
+  if (new Set(dates).size < 2) return [];
+  const order = rows.map((row, i) => ({ row, date: dates[i]! })).sort((a, b) => a.date.localeCompare(b.date));
+  const texts = columns.map((_, i) => i).slice(1).filter((i) => rows.some((row) => typeof row[i] === "string" && row[i] !== ""));
+  const kinds = texts.filter((i) => rows.some((row) => row[i] !== rows[0]![i]));
+  const groups = new Map<string, typeof order>();
+  for (const one of order) {
+    const key = kinds.map((i) => one.row[i]).join(", ");
+    groups.set(key, [...(groups.get(key) ?? []), one]);
+  }
+  const lines: string[] = [];
+  for (const [name, all] of groups) {
+    if (new Set(all.map((one) => one.date)).size !== all.length) return []; // rows of one date that nothing tells apart
+    columns.forEach((column, i) => {
+      if (i === 0 || texts.includes(i)) return;
+      const points = all.filter(({ row }) => typeof row[i] === "number").map(({ row }) => ({ value: row[i] as number, when: row[0] }));
+      if (points.length < 2) return;
+      const [first, last] = [points[0]!, points.at(-1)!];
+      const by = tidy(Math.abs(last.value - first.value));
+      const [high, low] = [points.reduce((a, b) => (b.value > a.value ? b : a)), points.reduce((a, b) => (b.value < a.value ? b : a))];
+      const moved = by === 0 ? `is the same, ${last.value}, in ${first.when} and ${last.when}`
+        : `${last.value > first.value ? "ROSE" : "FELL"} by ${by}, from ${first.value} (${first.when}) to ${last.value} (${last.when})`;
+      lines.push(`${column.name}${name && ` for ${name}`} ${moved}. Highest ${high.value} (${high.when}), lowest ${low.value} (${low.when}).`);
+    });
+  }
+  return lines.length > MAX_TRENDS ? [] : lines;
+}
+
 const csvCell = (cell: Cell) => (/[",\n]/.test(String(cell)) ? `"${String(cell).replace(/"/g, '""').replace(/\s+/g, " ")}"` : String(cell));
 
 /** Whole rows only, up to a size. `left` is how many did not fit. */

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { describe as describeDatasets } from "../src/catalogue";
-import { BadQuery, buildQuery, cache, fetchRows, type Limits, type Query, readPeriod, showPeriod, tidy, toCsv, toTable } from "../src/opendata";
+import { type Dataset, describe as describeDatasets } from "../src/catalogue";
+import { BadQuery, buildQuery, cache, fetchRows, type Limits, type Query, readPeriod, showPeriod, tidy, toCsv, toTable, trends } from "../src/opendata";
 import { CPI, LABOUR, LABOUR_ROWS, LOOKUP, PEOPLE, RATES } from "./fixtures";
 import { route } from "./helpers";
 
@@ -243,5 +243,26 @@ describe("describing datasets to the model", () => {
     expect(text).toContain("Old copy that is no longer updated");
     expect(text).toContain("Codes: 01 Food & Beverages, 02 Alcoholic Beverages & Tobacco");
     expect(text).toContain("Codes: as in [2]");
+  });
+});
+
+describe("how figures moved", () => {
+  const FUEL = { ...LABOUR, frequency: "WEEKLY", columns: ["date", "series_type", "ron95"].map((name) => ({ name, title: name, about: "" })) } as Dataset;
+  const week = (date: string, series_type: string, ron95: number | null) => ({ date, series_type, ron95 });
+  it("is worked out from the oldest to the newest row, for each kind of row", () => {
+    const rows = [week("2026-12-24", "level", 3.37), week("2026-12-24", "change", 0), week("2026-10-08", "level", 4.67), week("2026-10-08", "change", 0.15),
+      week("2025-12-25", "level", 2.56), week("2025-12-25", "change", 0)];
+    const lines = trends(toTable(FUEL, rows));
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatch(/^ron95 for level ROSE by 0\.81, from 2\.56 \(.+\) to 3\.37 \(.+\)\. Highest 4\.67 \(.+\), lowest 2\.56/);
+    expect(lines[1]).toMatch(/^ron95 for change is the same, 0, in /);
+  });
+  it("says that a figure fell, and skips gaps", () => {
+    const [line] = trends(toTable(FUEL, [week("2026-03-05", "level", null), week("2026-02-05", "level", 2), week("2026-01-01", "level", 3)]));
+    expect(line).toMatch(/^ron95 FELL by 1, from 3 /);
+  });
+  it("is left out for one date, and for rows of one date that nothing tells apart", () => {
+    expect(trends(toTable(FUEL, [week("2026-01-01", "level", 3), week("2026-01-01", "change", 1)]))).toEqual([]);
+    expect(trends(toTable(FUEL, [week("2026-02-05", "level", 3), week("2026-01-01", "level", 1), week("2026-01-01", "level", 2)]))).toEqual([]);
   });
 });

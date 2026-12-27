@@ -4,7 +4,7 @@ import { notReady, rpc } from "./core/db";
 import { AppError, SSE_HEADERS, sseBytes } from "./core/http";
 import { type AssistantMessage, chat, type Message, type Reply, type Tool, type ToolCall } from "./core/llm";
 import type { Env, Filters, Hit, Stats } from "./core/types";
-import { BadQuery, buildQuery, columnsOf, fetchRows, MAX_ROWS, type Query, type Row, sampleQuery, SourceError, type Table, toCsv, toTable, withColumns } from "./opendata";
+import { BadQuery, buildQuery, columnsOf, fetchRows, MAX_ROWS, type Query, type Row, sampleQuery, SourceError, type Table, toCsv, toTable, trends, withColumns } from "./opendata";
 
 /** Steps for one question. The first is the catalogue search made for the visitor's own words. */
 const MAX_STEPS = 8;
@@ -35,7 +35,7 @@ Rules:
 - Many datasets hold totals beside their breakdowns, such as "overall", "both" or "Malaysia". Filter on the total unless a breakdown is asked for.
 - For a national figure, pick a dataset for the whole country, not one by state.
 - To compare with an earlier time, read both periods with date_from, then give the figure for each. A yearly growth rate is one figure, so "compared with a year ago" still needs the rate for the same month last year.
-- For a change over a stretch of time, such as "over the past year" or "since 2020", read the whole stretch in one call: date_from at its start, limit ${MAX_ROWS}, and a filter on the level if the rows hold both a level and its change. Then give the first and last figures, and the highest or lowest between them if it stands out.
+- For a change over a stretch of time, such as "over the past year" or "since 2020", read the whole stretch in one call: date_from at its start, limit ${MAX_ROWS}, and a filter on the level if the rows hold both a level and its change. The tool then says how each figure moved. Use its word, rose or fell, and its figures. Add the highest or lowest if it stands out.
 - Unemployment, inflation and other rates are in percent unless the column says otherwise.
 - Show the working of a simple calculation in one line.
 - If the rows do not answer the question, say so and say what is available.
@@ -288,11 +288,13 @@ class Agent {
     });
     await this.sendSources();
     const { text, left } = toCsv(table, CHARS_FOR_MODEL);
+    const moves = trends(table);
     return [
       `Rows of [${ref}] ${dataset.dataset_id}: ${rows.length}${table.newest ? `, from ${table.oldest} to ${table.newest}` : ""}.`,
       dataset.old_copy && `This is an old copy that ends in ${table.newest}. Say so, and that ${dataset.url} may have newer figures.`,
       missing.length > 0 && `There is no column ${missing.join(", ")} in the rows. All columns are shown.`,
       text,
+      moves.length > 0 && `Change over these rows, worked out for you:\n${moves.join("\n")}`,
       left > 0 && `${left} more rows did not fit here. To see them, use filters, date_from or fewer columns.`,
       rows.length === query.limit && !left && this.beyondLimit(table, query.limit),
     ].filter(Boolean).join("\n");
