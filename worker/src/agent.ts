@@ -4,7 +4,7 @@ import { notReady, rpc } from "./core/db";
 import { AppError, SSE_HEADERS, sseBytes } from "./core/http";
 import { type AssistantMessage, chat, type Message, type Reply, type Tool, type ToolCall } from "./core/llm";
 import type { Env, Filters, Hit, Stats } from "./core/types";
-import { BadQuery, buildQuery, columnsOf, fetchRows, MAX_ROWS, type Query, type Row, sampleQuery, SourceError, type Table, toCsv, toTable, trends, withColumns } from "./opendata";
+import { BadQuery, buildQuery, columnsOf, daysBefore, fetchRows, MAX_ROWS, type Query, type Row, sampleQuery, SourceError, type Table, toCsv, toTable, trends, unreadFigures, withColumns } from "./opendata";
 
 /** Steps for one question. The first is the catalogue search made for the visitor's own words. */
 const MAX_STEPS = 8;
@@ -16,6 +16,8 @@ const MAX_SEARCHES = 3;
 const TOTAL_MS = 120_000;
 /** Kept free at the end, so that an answer can still be written from the rows that were read. */
 const ANSWER_MS = 30_000;
+/** An answer with figures that were not read is only sent back if this much time is left. */
+const CHECK_MS = 15_000;
 const TURN_MS = 40_000;
 const ANSWER_TOKENS = 1_000;
 const CHARS_FOR_MODEL = 4_000;
@@ -132,6 +134,8 @@ class Agent {
   /** Every dataset the model has seen, by id. Its number never changes. */
   private readonly shown = new Map<string, Shown>();
   private readonly read = new Set<string>();
+  /** Every table that was read, to check the answer against. */
+  private readonly tables: Table[] = [];
   private reads = 0;
   private searches = 0;
   private requests = 0;
@@ -165,7 +169,8 @@ class Agent {
 
   private firstMessage(found: Shown[]): string {
     const limited = this.filters.category ? `The visitor wants datasets from the category "${this.filters.category}" only.\n\n` : "";
-    return `Datasets:\n\n${describe(found)}\n\n${limited}Today is ${new Date().toISOString().slice(0, 10)}.\n\nQuestion: ${this.question}`;
+    const today = new Date().toISOString().slice(0, 10);
+    return `Datasets:\n\n${describe(found)}\n\n${limited}Today is ${today}. One year ago was ${daysBefore(today, 365)}.\n\nQuestion: ${this.question}`;
   }
 
   /** Lets the model use the tools until it answers. */
@@ -198,7 +203,17 @@ class Agent {
       }
       const text = reply.message.content.trim();
       // Before any rows are read, only "there is no data on this" can be true, and only once reading was tried.
-      if (text && !isCallInText(text) && (this.reads || (corrected && saysNoData(text, this.question)))) return reply;
+      if (text && !isCallInText(text) && (this.reads || (corrected && saysNoData(text, this.question)))) {
+        const unread = corrected || this.timeLeft() < CHECK_MS ? [] : unreadFigures(text, this.tables);
+        if (!unread.length) return reply;
+        corrected = true;
+        hurry ||= last;
+        messages.push({ role: "assistant", content: text }, {
+          role: "user", content: `These figures are not in the rows you read: ${unread.join(", ")}. Write the whole answer again, with figures from the rows only. ` +
+            "If a figure you need was not read, say that it was not. Keep a figure you worked out only if you show the working. Do not mention this message.",
+        });
+        continue;
+      }
       if (corrected) throw this.reads ? noAnswer() : this.outage ? sourceDown() : noData();
       corrected = true;
       hurry ||= last;
@@ -289,12 +304,14 @@ class Agent {
     await this.sendSources();
     const { text, left } = toCsv(table, CHARS_FOR_MODEL);
     const moves = trends(table);
+    this.tables.push(table);
     return [
       `Rows of [${ref}] ${dataset.dataset_id}: ${rows.length}${table.newest ? `, from ${table.oldest} to ${table.newest}` : ""}.`,
       dataset.old_copy && `This is an old copy that ends in ${table.newest}. Say so, and that ${dataset.url} may have newer figures.`,
       missing.length > 0 && `There is no column ${missing.join(", ")} in the rows. All columns are shown.`,
       text,
       moves.length > 0 && `Change over these rows, worked out for you:\n${moves.join("\n")}`,
+      query.since && rows.length < query.limit && !left && `These are all the rows since ${query.since}. Do not read them again.`,
       left > 0 && `${left} more rows did not fit here. To see them, use filters, date_from or fewer columns.`,
       rows.length === query.limit && !left && this.beyondLimit(table, query.limit),
     ].filter(Boolean).join("\n");

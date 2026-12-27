@@ -236,6 +236,14 @@ describe("mistakes by the model", () => {
     expect(last).toMatchObject({ type: "error", error: { code: "no_data" } });
   });
 
+  it("sends an answer back once when it states a figure that was not read", async () => {
+    world();
+    const ai = script(use(read("lfs_qtr_state")), say("Sabah, 5.8% [1], up from 3.12%."), say("Sabah, 5.8% [1]."));
+    const { of } = await run(ai);
+    expect(ai.seen.at(-1)!.messages.at(-1).content).toContain("not in the rows you read: 3.12.");
+    expect(of("text").map((e) => e.text.split("\n")[0])).toEqual(["Sabah, 5.8% [1]."]);
+  });
+
   it("does not show a tool call that was written as text", async () => {
     world();
     const { of } = await run(script(say('query_dataset({"dataset_id": "lfs_qtr_state"})'), use(read("lfs_qtr_state")), say("Sabah, 5.8% [1].")));
