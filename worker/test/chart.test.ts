@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { plan, spread, ticks } from "../public/chart.js";
+import { pick, plan, spread, ticks } from "../public/chart.js";
 
 const table = (columns: string[], rows: unknown[][], dates: string[] = []) => ({ columns, chart: { rows, dates } });
 const DATES = ["2026-12-01", "2026-11-01", "2026-10-01"];
@@ -22,6 +22,24 @@ describe("choosing a chart", () => {
     const dates = (n: number) => Array.from({ length: n }, () => DATES).flat();
     expect((plan(table(["Date", "State", "Rate"], rows(["Johor", "Kedah"]), dates(2)), "") as any).series.map((s: any) => s.name)).toEqual(["Johor", "Kedah"]);
     expect(plan(table(["Date", "State", "Rate"], rows(["A", "B", "C", "D"]), dates(4)), "")).toBeNull();
+  });
+
+  it("does not mix a figure with its change when both are rows of one column", () => {
+    const rows = DATES.flatMap((d, i) => [[d, "level", [3.37, 3.47, 4.67][i]], [d, "change_weekly", [0, -0.25, -0.1][i]]]);
+    const fuel = table(["Date", "Chart Type", "RON95"], rows, DATES.flatMap((d) => [d, d]));
+    const names = (text: string) => (plan(fuel, text) as any).series.map((s: any) => s.name);
+    expect(names("RON95 fell from RM4.67 to RM3.37 [1].")).toEqual(["level"]);
+    expect(names("No figure is quoted.")).toEqual(["level"]);
+    expect(names("It fell 0.25 and then 0.1 [1].")).toEqual(["change_weekly"]);
+  });
+
+  it("draws the table that the answer quotes most, or else the longest", () => {
+    const short = table(["Date", "RON95"], [["Dec", 3.37], ["Nov", 3.5], ["Oct", 4.67]], DATES);
+    const long = table(["Date", "RON95"], [["Dec", 3.37], ["Nov", 3.5], ["Oct", 4.67], ["Sep", 4.02]], [...DATES, "2026-09-01"]);
+    const none = table(["Date", "RON95"], [["Dec", 3.37]], DATES.slice(0, 1));
+    expect(pick([none, short, long], "3.37")!.table).toBe(long);
+    expect(pick([long, table(["Date", "Diesel"], [["Dec", 4.22], ["Nov", 4.4], ["Oct", 4.9]], DATES)], "4.22 to 4.9")!.chart.title).toBe("Diesel");
+    expect(pick([none], "3.37")).toBeNull();
   });
 
   it("compares states in one period with bars of the quoted column, largest first", () => {

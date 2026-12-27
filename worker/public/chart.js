@@ -13,6 +13,26 @@ function quoted(values, text) {
   return new Set(values.filter(isNumber).filter((v) => written(Math.abs(v)).some((form) => numbers.has(form)))).size;
 }
 
+/** Some datasets list a figure and its change as rows of one column ("level" and "change_weekly", "abs" and
+ *  "growth_yoy"). They are not the same measure, so only the one the answer quotes more is kept. */
+function measure(names, hits) {
+  const changes = names.filter((name) => /^(change|growth)/i.test(String(name)));
+  const levels = names.filter((name) => !changes.includes(name));
+  if (!changes.length || !levels.length) return names;
+  const most = (group) => Math.max(...group.map(hits));
+  return most(changes) > most(levels) ? changes : levels;
+}
+
+/** The chart for an answer that read several tables: the table it quotes most, then the longest, then the first. */
+export function pick(tables, text) {
+  return tables.map((table) => ({ table, chart: plan(table, text) })).filter(({ chart }) => chart)
+    .map((one) => {
+      const { rows } = one.table.chart;
+      return { ...one, hits: quoted(rows.flat(), text), rows: rows.length };
+    })
+    .sort((a, b) => b.hits - a.hits || b.rows - a.rows)[0] ?? null;
+}
+
 /** What to draw for one table: lines over time, bars to compare, or null when a chart would not help.
  *  `chart` holds every row that was read and the date of each. */
 export function plan({ columns, chart }, text) {
@@ -35,7 +55,7 @@ export function plan({ columns, chart }, text) {
     });
     let series;
     if (kinds.length) {
-      const names = [...new Set(at(kinds[0].i))];
+      const names = measure([...new Set(at(kinds[0].i))], (name) => quoted(rows.filter((row) => row[kinds[0].i] === name).map((row) => row[main.i]), text));
       if (names.length > LINES) return null;
       series = names.map((name) => line(String(name), main.i, (row) => row[kinds[0].i] === name));
     } else {

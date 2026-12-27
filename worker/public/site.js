@@ -1,5 +1,5 @@
 // What only DataMY's page does: the category rail, the steps, and the chart of the rows.
-import { plan, spread, ticks } from "./chart.js";
+import { pick, spread, ticks } from "./chart.js";
 export { splitLead as shape } from "./markdown.js";
 
 // `read_to` is the newest period in the rows that were read.
@@ -47,14 +47,12 @@ export function changed(state, { done }) {
   else $("steps").after($("tables"));
   if (!state.text || !state.tables.length || drawn === state.text) return;
   drawn = state.text;
-  for (const table of state.tables) {
-    const chart = plan(table, state.text);
-    if (!chart) continue;
-    $("chart").replaceChildren(el("figcaption", {}, el("strong", {}, chart.title || table.title), chart.title ? ` ${table.title}` : ""),
-      ...(chart.kind === "line" ? lines(chart) : [bars(chart)]));
-    $("chart").hidden = false;
-    return;
-  }
+  const best = pick(state.tables, state.text);
+  if (!best) return;
+  const { table, chart } = best;
+  $("chart").replaceChildren(el("figcaption", {}, el("strong", {}, chart.title || table.title), chart.title ? ` ${table.title}` : ""),
+    ...(chart.kind === "line" ? lines(chart) : [bars(chart)]));
+  $("chart").hidden = false;
 }
 
 const format = (v) => v.toLocaleString("en-GB", { maximumFractionDigits: 2 });
