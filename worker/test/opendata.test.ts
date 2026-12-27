@@ -79,7 +79,7 @@ describe("building a query", () => {
   });
 
   it("limits the number of rows", () => {
-    expect(sent(LABOUR, { limit: 5_000 }).limit).toBe("100");
+    expect(sent(LABOUR, { limit: 5_000 }).limit).toBe("150");
     expect(sent(LABOUR, { limit: "16" }).limit).toBe("16");
   });
 
@@ -102,7 +102,7 @@ describe("building a query", () => {
     ["a value that would add a condition", { filters: { state: "Sabah@state,1@lf" } }, "cannot filter on"],
     ["a date that does not exist", { date_from: "2026-02-31" }, "date_from must be a date such as 2026-07-01"],
     ["a range that ends before it starts", { date_from: "2026", date_to: "2025" }, "date_from (2026-01-01) is after date_to (2025-12-31)."],
-    ["a limit of nothing", { limit: 0 }, "limit must be a whole number from 1 to 100"],
+    ["a limit of nothing", { limit: 0 }, "limit must be a whole number from 1 to 150"],
     ["a limit in words", { limit: "all" }, "limit must be a whole number"],
   ])("refuses %s and says what is allowed", (_, args, message) => expect(refusal(args)).toContain(message));
 });

@@ -92,7 +92,7 @@ Both run offline. The Worker tests play whole questions through with a scripted 
 
 - Answers are written by a small language model. It can pick a dataset that does not fit, misread a column or get a sum wrong. The rows it read are shown so you can check them.
 - The API allows four requests a minute, and all visitors share that. On a busy day some questions will fail with a message to try again.
-- A question gets at most three tables of up to 100 rows, so comparisons across many datasets or long daily series do not fit.
+- A question gets at most three tables of up to 150 rows, so comparisons across many datasets or long daily series do not fit.
 - It answers from data.gov.my only. Statistics published elsewhere are not covered.
 - For a few datasets the catalogue names columns that the rows do not have. The real ones are used once the first rows are read.
 

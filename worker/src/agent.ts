@@ -294,8 +294,18 @@ class Agent {
       missing.length > 0 && `There is no column ${missing.join(", ")} in the rows. All columns are shown.`,
       text,
       left > 0 && `${left} more rows did not fit here. To see them, use filters, date_from or fewer columns.`,
-      rows.length === query.limit && !left && "The limit was reached, so there may be more rows.",
+      rows.length === query.limit && !left && this.beyondLimit(table, query.limit),
     ].filter(Boolean).join("\n");
+  }
+
+  /** What to do about rows that the limit cut off. Without this the model asks for the same rows again. */
+  private beyondLimit({ columns, rows, oldest, newest }: Table, limit: number): string {
+    const further = oldest !== newest ? ` Rows before ${oldest} may be missing.` : "";
+    const groups = columns.map(({ name }, i) => ({ name, values: [...new Set(rows.map((row) => row[i]))] }))
+      .slice(oldest ? 1 : 0) // the date comes first
+      .find(({ values }) => values.length > 1 && values.length <= 4 && values.every((v) => typeof v === "string" && v));
+    const ways = [limit < MAX_ROWS && `a limit of ${MAX_ROWS}`, groups && `a filter on one ${groups.name} (${groups.values.join(" or ")})`].filter(Boolean);
+    return `The limit was reached, so there may be more rows.${further}${ways.length ? ` To reach them, use ${ways.join(" or ")}.` : ""}`;
   }
 
   private note(dataset: Dataset, count: number, newest?: string): string {
@@ -406,8 +416,10 @@ const withValidArguments = (message: AssistantMessage): AssistantMessage => ({
   })),
 });
 
-/** Small models sometimes write a tool call as text instead of making it. */
-const isCallInText = (text: string) => /^\W*(?:json|tool_code|call)?\W*(?:query_dataset|search_catalogue|\{\s*"(?:name|dataset_id|query)")/i.test(text);
+/** Small models sometimes write a tool call as text instead of making it, plainly or in their own markup,
+ *  such as "<|tool_call>call:query_dataset{...}<tool_call|>". The markup never belongs in an answer. */
+const isCallInText = (text: string) => /<\|?\/?tool_call|\bcall:(?:query_dataset|search_catalogue)\b/i.test(text)
+  || /^\W*(?:json|tool_code|tool_call|call)?\W*(?:query_dataset|search_catalogue|\{\s*"(?:name|dataset_id|query)")/i.test(text);
 
 /** Whether a text only says that there is no data, in English or Malay. */
 export const saysNoData = (text: string, question: string): boolean =>

@@ -138,6 +138,18 @@ describe("a question that goes well", () => {
   });
 });
 
+describe("rows beyond the limit", () => {
+  const weekly = [["2026-07-01", "level"], ["2026-07-01", "change"], ["2026-04-01", "level"], ["2026-04-01", "change"]]
+    .map(([date, series_type]) => ({ date, series_type, u_rate: 1 }));
+  it("tells the model how to reach them", async () => {
+    world({ data: () => Response.json(weekly) });
+    const ai = script(use(read("lfs_qtr_state", { limit: 4 })), say("Steady [1]."));
+    await run(ai);
+    expect(toolResults(ai.seen[1]!)[0]).toContain("The limit was reached, so there may be more rows. Rows before Q2 2026 may be missing. " +
+      "To reach them, use a limit of 150 or a filter on one series_type (level or change).");
+  });
+});
+
 describe("the newest date", () => {
   it("comes from the rows even when the catalogue promises more", async () => {
     world({ search: () => [asHit({ ...LABOUR, data_to: "Q4 2026" })], data: () => Response.json([{ date: "2026-04-01", state: "Sabah", u_rate: 5.9 }]) });
@@ -228,6 +240,18 @@ describe("mistakes by the model", () => {
     world();
     const { of } = await run(script(say('query_dataset({"dataset_id": "lfs_qtr_state"})'), use(read("lfs_qtr_state")), say("Sabah, 5.8% [1].")));
     expect(of("text").map((e) => e.text.split("\n")[0])).toEqual(["Sabah, 5.8% [1]."]);
+  });
+
+  it("does not show a tool call in the model's own markup, even when no reads are left", async () => {
+    const leak = '<|tool_call>call:query_dataset{columns:[<|"|>date<|"|>],dataset_id:<|"|>lfs_qtr_state<|"|>,limit:5}<tool_call|>';
+    const reads = [1, 2, 3].map((limit) => use(read("lfs_qtr_state", { limit })));
+    world();
+    const { of } = await run(script(...reads, say(leak), say("Sabah, 5.8% [1].")));
+    expect(of("text").map((e) => e.text.split("\n")[0])).toEqual(["Sabah, 5.8% [1]."]);
+    world();
+    const stubborn = await run(script(...reads, say(leak)));
+    expect(stubborn.of("text")).toEqual([]);
+    expect(stubborn.last).toMatchObject({ type: "error", error: { code: "no_answer" } });
   });
 
   it.each(["None of these datasets covers the weather in 2026.", "There is no data on this.", "Tiada data mengenai perkara ini."])(
@@ -346,10 +370,10 @@ describe("trouble at data.gov.my", () => {
   const askSelangor = use(read("population_state", { filters: { state: "Selangor" } }));
 
   it("does not take the values of a full sample for all there are", async () => {
-    world(empty(() => Response.json(Array.from({ length: 100 }, (_, i) => ({ date: "2023-01-01", state: i < 60 ? "Johor" : "Kedah" })))));
+    world(empty(() => Response.json(Array.from({ length: 150 }, (_, i) => ({ date: "2023-01-01", state: i < 60 ? "Johor" : "Kedah" })))));
     const ai = script(askSelangor, say("There is no data on this."));
     await run(ai);
-    expect(toolResults(ai.seen[1]!)[0]).toBe("No rows match that query. state in the catalogue: such as 'Johor'. state in the newest 100 rows: Johor, Kedah. Other values may exist. The newest rows are for 2023.");
+    expect(toolResults(ai.seen[1]!)[0]).toBe("No rows match that query. state in the catalogue: such as 'Johor'. state in the newest 150 rows: Johor, Kedah. Other values may exist. The newest rows are for 2023.");
   });
 
   it("does not call it an outage when only the explanation fails", async () => {

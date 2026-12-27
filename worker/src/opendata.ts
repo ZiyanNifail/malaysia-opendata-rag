@@ -2,7 +2,8 @@
 import { dateColumn, type Dataset } from "./catalogue";
 
 const API = "https://api.data.gov.my/data-catalogue/";
-export const MAX_ROWS = 100;
+/** Enough for a year of weekly figures when each week also has a row for its change. */
+export const MAX_ROWS = 150;
 const DEFAULT_ROWS = 20;
 const MAX_BYTES = 256 * 1024;
 const TIMEOUT_MS = 20_000;
