@@ -23,9 +23,18 @@ function measure(names, hits) {
   return most(changes) > most(levels) ? changes : levels;
 }
 
+/** Whether a line reaches from the first to the last date that was read of its dataset. Two reads may hold only
+ *  the ends of a year, or one end and a few weeks. A line of those weeks would tell another story than the answer. */
+function covers({ table, chart }, tables) {
+  if (chart.kind !== "line") return true;
+  const read = tables.filter((t) => t.url === table.url).flatMap((t) => t.chart?.dates ?? []).sort();
+  const drawn = chart.series.flatMap(({ points }) => points.map((p) => p.date)).sort();
+  return drawn[0] <= read[0] && drawn.at(-1) >= read.at(-1);
+}
+
 /** The chart for an answer that read several tables: the table it quotes most, then the longest, then the first. */
 export function pick(tables, text) {
-  return tables.map((table) => ({ table, chart: plan(table, text) })).filter(({ chart }) => chart)
+  return tables.map((table) => ({ table, chart: plan(table, text) })).filter((one) => one.chart && covers(one, tables))
     .map((one) => {
       const { rows } = one.table.chart;
       return { ...one, hits: quoted(rows.flat(), text), rows: rows.length };
