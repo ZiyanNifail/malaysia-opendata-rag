@@ -283,6 +283,7 @@ class Agent {
     await this.send({
       type: "table", title: dataset.title, url: dataset.url, columns: table.columns.map((c) => c.title),
       rows: table.rows.slice(0, ROWS_ON_PAGE), note: this.note(dataset, rows.length, table.newest),
+      chart: { rows: table.rows, dates: table.dates }, // every row that was read, for the page to draw
     });
     await this.sendSources();
     const { text, left } = toCsv(table, CHARS_FOR_MODEL);

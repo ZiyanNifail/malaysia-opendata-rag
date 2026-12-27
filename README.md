@@ -37,6 +37,7 @@ flowchart LR
 - **No figure without data.** If the model answers before it has read any rows, it is sent back once to read them. If it still has none, only a plain statement that there is no data is shown.
 - **Limits per question:** eight steps, three tables, eight requests to data.gov.my and two minutes. When time runs short, the model answers from the rows it has. Rows are kept for an hour in the memory of a running Worker, because the API allows only four requests a minute.
 - **Answers** come from low-cost hosted models on Cloudflare Workers AI.
+- **Charts are drawn from the rows, not by the model.** The page picks lines for several dates and bars for one, using the columns whose figures the answer quotes. When the rows fit neither, there is only the table.
 
 ### Datasets the API cannot serve
 

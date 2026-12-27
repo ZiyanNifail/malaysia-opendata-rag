@@ -83,6 +83,7 @@ describe("a question that goes well", () => {
       type: "table", title: LABOUR.title, url: LABOUR.url, note: "The 3 rows read, newest Q3 2026.",
       columns: ["Date", "State", "Labour Force Size", "Unemployment Rate"],
       rows: [["Q3 2026", "Sabah", 2190.4, 5.8], ["Q3 2026", "Kelantan", 812.3, 3.7], ["Q3 2026", "Selangor", 3905.1, 2.1]],
+      chart: { rows: of("table")[0].rows, dates: ["2026-07-01", "2026-07-01", "2026-07-01"] },
     }]);
     const [before, after] = of("sources").map((e) => e.sources);
     expect(before.map((s: any) => [s.id, s.read_to])).toEqual([[1, null], [2, null]]);
@@ -121,6 +122,7 @@ describe("a question that goes well", () => {
     world({ data: () => Response.json(rows) });
     const { of } = await run(script(use(read("lfs_qtr_state", { limit: 40 })), say("Steady [1].")));
     expect(of("table")[0].rows).toHaveLength(20);
+    expect(of("table")[0].chart.rows).toHaveLength(40);
     expect(of("table")[0].note).toBe("First 20 of the 40 rows read, newest Q4 2019.");
   });
 

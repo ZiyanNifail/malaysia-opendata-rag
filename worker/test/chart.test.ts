@@ -1,0 +1,55 @@
+import { describe, expect, it } from "vitest";
+import { plan, spread, ticks } from "../public/chart.js";
+
+const table = (columns: string[], rows: unknown[][], dates: string[] = []) => ({ columns, chart: { rows, dates } });
+const DATES = ["2026-12-01", "2026-11-01", "2026-10-01"];
+
+describe("choosing a chart", () => {
+  it("draws the quoted columns of alike size over time, oldest first", () => {
+    const fuel = table(["Date", "RON95", "BUDI95", "Diesel"], [["Dec", 3.37, 1.99, 4.22], ["Nov", 3.5, 1.99, 4.4], ["Oct", 4.67, 1.99, 4.9]], DATES);
+    const chart: any = plan(fuel, "RON95 is RM3.37, from RM4.67 [1]. BUDI95 stays at RM1.99.");
+    expect([chart.kind, chart.series.map((s: any) => s.name)]).toEqual(["line", ["RON95", "BUDI95"]]);
+    expect(chart.series[0].points.map((p: any) => p.label)).toEqual(["Oct", "Nov", "Dec"]);
+  });
+
+  it("does not put columns of different size on one axis", () => {
+    const cpi = table(["Date", "Index", "Yearly change"], [["Dec", 135.1, 1.6], ["Nov", 134.9, 1.4], ["Oct", 134.8, 1.3]], DATES);
+    expect((plan(cpi, "Inflation was 1.6%, with the index at 135.1 and 1.4% before") as any).series.map((s: any) => s.name)).toEqual(["Yearly change"]);
+  });
+
+  it("draws a line for each of a few groups, and nothing for many", () => {
+    const rows = (names: string[]) => names.flatMap((n) => DATES.map((d, i) => [d, n, i]));
+    const dates = (n: number) => Array.from({ length: n }, () => DATES).flat();
+    expect((plan(table(["Date", "State", "Rate"], rows(["Johor", "Kedah"]), dates(2)), "") as any).series.map((s: any) => s.name)).toEqual(["Johor", "Kedah"]);
+    expect(plan(table(["Date", "State", "Rate"], rows(["A", "B", "C", "D"]), dates(4)), "")).toBeNull();
+  });
+
+  it("compares states in one period with bars of the quoted column, largest first", () => {
+    const states = table(["Date", "State", "Labour force", "Rate"], [["Q3", "Johor", 1900.5, 2.4], ["Q3", "Sabah", 2190.4, 5.8], ["Q3", "Perlis", 120, 2.8]], ["2026-07-01", "2026-07-01", "2026-07-01"]);
+    expect(plan(states, "Sabah had the highest rate, 5.8% [1].")).toEqual({
+      kind: "bar", title: "Rate", items: [{ label: "Sabah", value: 5.8 }, { label: "Perlis", value: 2.8 }, { label: "Johor", value: 2.4 }] });
+    expect(plan(states, "No figure is quoted [2].")).toBeNull();
+  });
+
+  it("draws nothing for a few rows, for words, or for two rows of one date", () => {
+    expect(plan(table(["Date", "Rate"], [["Dec", 1], ["Nov", 2]], DATES.slice(1)), "1")).toBeNull();
+    expect(plan(table(["Name", "Place"], [["a", "x"], ["b", "y"], ["c", "z"]]), "")).toBeNull();
+    expect(plan(table(["Date", "Rate"], [["Dec", 1], ["Dec", 2], ["Nov", 3], ["Oct", 4]], [DATES[0]!, ...DATES]), "")).toBeNull();
+    expect(plan({ columns: ["Rate"] } as any, "")).toBeNull();
+  });
+});
+
+describe("geometry", () => {
+  it("covers the range with round steps", () => {
+    expect(ticks(1.99, 4.67)).toEqual([1, 2, 3, 4, 5]);
+    expect(ticks(0, 0.3)).toEqual([0, 0.1, 0.2, 0.3]);
+    for (const [low, high] of [[5, 5], [0, 0], [-3, 2]]) {
+      const marks = ticks(low!, high!);
+      expect(marks.length > 1 && marks[0]! <= low! && marks.at(-1)! >= high!).toBe(true);
+    }
+  });
+
+  it("moves labels apart in their own order", () => {
+    expect(spread([50, 10, 12], 20)).toEqual([50, 10, 30]);
+  });
+});

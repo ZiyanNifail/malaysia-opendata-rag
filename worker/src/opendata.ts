@@ -263,6 +263,8 @@ export interface Table {
   /** The oldest and newest period in the rows, as people write them. */
   oldest?: string;
   newest?: string;
+  /** The date of each row as the API writes it, for a chart. Empty without a date column. */
+  dates: string[];
   /** The newest date as the API writes it, for comparing. Empty without a date column. */
   lastDate: string;
 }
@@ -298,6 +300,7 @@ export function toTable(dataset: Dataset, rows: Row[], chosen: string[] = []): T
   return {
     columns,
     rows: rows.map((row) => columns.map(({ name }) => cell(name, row[name]))),
+    dates: date ? rows.map((row) => String(row[date] ?? "")) : [],
     lastDate: dates.at(-1) ?? "",
     ...(dates.length ? { oldest: showPeriod(dates[0]!, dataset.frequency), newest: showPeriod(dates.at(-1)!, dataset.frequency) } : {}),
   };
