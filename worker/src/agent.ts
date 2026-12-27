@@ -35,6 +35,7 @@ Rules:
 - Many datasets hold totals beside their breakdowns, such as "overall", "both" or "Malaysia". Filter on the total unless a breakdown is asked for.
 - For a national figure, pick a dataset for the whole country, not one by state.
 - To compare with an earlier time, read both periods with date_from, then give the figure for each. A yearly growth rate is one figure, so "compared with a year ago" still needs the rate for the same month last year.
+- For a change over a stretch of time, such as "over the past year" or "since 2020", read the whole stretch in one call: date_from at its start, limit ${MAX_ROWS}, and a filter on the level if the rows hold both a level and its change. Then give the first and last figures, and the highest or lowest between them if it stands out.
 - Unemployment, inflation and other rates are in percent unless the column says otherwise.
 - Show the working of a simple calculation in one line.
 - If the rows do not answer the question, say so and say what is available.

@@ -38,8 +38,18 @@ describe("choosing a chart", () => {
     const long = table(["Date", "RON95"], [["Dec", 3.37], ["Nov", 3.5], ["Oct", 4.67], ["Sep", 4.02]], [...DATES, "2026-09-01"]);
     const none = table(["Date", "RON95"], [["Dec", 3.37]], DATES.slice(0, 1));
     expect(pick([none, short, long], "3.37")!.table).toBe(long);
-    expect(pick([long, table(["Date", "Diesel"], [["Dec", 4.22], ["Nov", 4.4], ["Oct", 4.9]], DATES)], "4.22 to 4.9")!.chart.title).toBe("Diesel");
+    expect(pick([long, { ...table(["Date", "Diesel"], [["Dec", 4.22], ["Nov", 4.4], ["Oct", 4.9]], DATES), url: "another dataset" }], "4.22 to 4.9")!.chart.title).toBe("Diesel");
     expect(pick([none], "3.37")).toBeNull();
+  });
+
+  it("draws no line that leaves out dates that were read", () => {
+    const now = table(["Date", "RON95"], [["Dec 2026", 3.37]], ["2026-12-24"]);
+    const lastYear = table(["Date", "RON95"], [["25 Dec", 2.56], ["18 Dec", 2.62], ["11 Dec", 2.64]], ["2025-12-25", "2025-12-18", "2025-12-11"]);
+    const year = table(["Date", "RON95"], [["Dec 2026", 3.37], ["Oct 2026", 4.67], ["Dec 2025", 2.64]], ["2026-12-24", "2026-10-08", "2025-12-11"]);
+    const text = "It rose from RM2.56 to RM3.37 [1].";
+    expect(pick([now, lastYear], text)).toBeNull();
+    expect(pick([now, lastYear, year], text)!.table).toBe(year);
+    expect(pick([{ ...now, url: "another dataset" }, lastYear], text)!.table).toBe(lastYear);
   });
 
   it("compares states in one period with bars of the quoted column, largest first", () => {
