@@ -7,6 +7,7 @@ import type { AppSpec, Env, Stats } from "./core/types";
 export const spec: AppSpec = {
   persona: PERSONA,
   filters: ["category"],
+  daily: { name: "datamy", visitor: 10, site: 30 },
   answer,
   retrieve: searchCatalogue,
   card: ({ metadata }) => cardFields(metadata as unknown as Dataset),
