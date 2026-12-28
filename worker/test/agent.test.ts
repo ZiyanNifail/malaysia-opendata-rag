@@ -28,6 +28,9 @@ function script(...turns: (object | (() => unknown))[]) {
   return { ...ai, seen };
 }
 
+const realTimeout = setTimeout; // the tests about time replace it
+const realPause = () => new Promise((done) => realTimeout(done, 1));
+
 // --- a pretend index and a pretend data.gov.my --------------------------------------------------
 const asHit = (dataset: Dataset, score = 0.7) => ({ id: dataset.dataset_id, content: "", metadata: dataset, score });
 interface World {
@@ -50,8 +53,7 @@ function world({ search = () => [asHit(LABOUR)], get = () => null, data = () => 
   return { reads: () => net.calls.filter((c) => c.url.includes("api.data.gov.my")).map((c) => new URL(c.url)) };
 }
 
-async function run(ai: ReturnType<typeof script>, body: object = {}) {
-  const background = ctx();
+async function run(ai: ReturnType<typeof script>, body: object = {}, background = ctx()) {
   const resp = await app.fetch!(ask({ question: QUESTION, ...body }) as never, fakeEnv({ AI: ai }), background);
   const list = await events(resp);
   await Promise.all(background.waiting);
@@ -503,7 +505,9 @@ describe("time", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const started = Date.now();
     let took = 0;
-    const result = run(ai).then((r) => { took = Date.now() - started; return r; });
+    const background = ctx();
+    const result = run(ai, {}, background).then((r) => { took = Date.now() - started; return r; });
+    while (!background.waiting.length) await realPause(); // the visitor is hashed first, in real time
     for (let s = 0; s < 130; s++) await vi.advanceTimersByTimeAsync(1_000);
     return { ...(await result), took };
   };
