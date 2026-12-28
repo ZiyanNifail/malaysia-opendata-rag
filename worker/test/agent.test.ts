@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { statesFigures } from "../src/agent";
+import { asksForDatasets, statesFigures } from "../src/agent";
 import type { Dataset } from "../src/catalogue";
 import app from "../src/index";
 import { details } from "../public/site.js";
@@ -138,6 +138,18 @@ describe("a question that goes well", () => {
   });
 });
 
+describe("rows beyond the limit", () => {
+  const weekly = [["2026-07-01", "level"], ["2026-07-01", "change"], ["2026-04-01", "level"], ["2026-04-01", "change"]]
+    .map(([date, series_type]) => ({ date, series_type, u_rate: 1 }));
+  it("tells the model how to reach them", async () => {
+    world({ data: () => Response.json(weekly) });
+    const ai = script(use(read("lfs_qtr_state", { limit: 4 })), say("Steady [1]."));
+    await run(ai);
+    expect(toolResults(ai.seen[1]!)[0]).toContain("The limit was reached, so there may be more rows. Rows before Q2 2026 may be missing. " +
+      "To reach them, use a limit of 150 or a filter on one series_type (level or change).");
+  });
+});
+
 describe("the newest date", () => {
   it("comes from the rows even when the catalogue promises more", async () => {
     world({ search: () => [asHit({ ...LABOUR, data_to: "Q4 2026" })], data: () => Response.json([{ date: "2026-04-01", state: "Sabah", u_rate: 5.9 }]) });
@@ -224,10 +236,30 @@ describe("mistakes by the model", () => {
     expect(last).toMatchObject({ type: "error", error: { code: "no_data" } });
   });
 
+  it("sends an answer back once when it states a figure that was not read", async () => {
+    world();
+    const ai = script(use(read("lfs_qtr_state")), say("Sabah, 5.8% [1], up from 3.12%."), say("Sabah, 5.8% [1]."));
+    const { of } = await run(ai);
+    expect(ai.seen.at(-1)!.messages.at(-1).content).toContain("not in the rows you read: 3.12.");
+    expect(of("text").map((e) => e.text.split("\n")[0])).toEqual(["Sabah, 5.8% [1]."]);
+  });
+
   it("does not show a tool call that was written as text", async () => {
     world();
     const { of } = await run(script(say('query_dataset({"dataset_id": "lfs_qtr_state"})'), use(read("lfs_qtr_state")), say("Sabah, 5.8% [1].")));
     expect(of("text").map((e) => e.text.split("\n")[0])).toEqual(["Sabah, 5.8% [1]."]);
+  });
+
+  it("does not show a tool call in the model's own markup, even when no reads are left", async () => {
+    const leak = '<|tool_call>call:query_dataset{columns:[<|"|>date<|"|>],dataset_id:<|"|>lfs_qtr_state<|"|>,limit:5}<tool_call|>';
+    const reads = [1, 2, 3].map((limit) => use(read("lfs_qtr_state", { limit })));
+    world();
+    const { of } = await run(script(...reads, say(leak), say("Sabah, 5.8% [1].")));
+    expect(of("text").map((e) => e.text.split("\n")[0])).toEqual(["Sabah, 5.8% [1]."]);
+    world();
+    const stubborn = await run(script(...reads, say(leak)));
+    expect(stubborn.of("text")).toEqual([]);
+    expect(stubborn.last).toMatchObject({ type: "error", error: { code: "no_answer" } });
   });
 
   it.each(["None of these datasets covers the weather in 2026.", "There is no data on this.", "Tiada data mengenai perkara ini."])(
@@ -346,10 +378,10 @@ describe("trouble at data.gov.my", () => {
   const askSelangor = use(read("population_state", { filters: { state: "Selangor" } }));
 
   it("does not take the values of a full sample for all there are", async () => {
-    world(empty(() => Response.json(Array.from({ length: 100 }, (_, i) => ({ date: "2023-01-01", state: i < 60 ? "Johor" : "Kedah" })))));
+    world(empty(() => Response.json(Array.from({ length: 150 }, (_, i) => ({ date: "2023-01-01", state: i < 60 ? "Johor" : "Kedah" })))));
     const ai = script(askSelangor, say("There is no data on this."));
     await run(ai);
-    expect(toolResults(ai.seen[1]!)[0]).toBe("No rows match that query. state in the catalogue: such as 'Johor'. state in the newest 100 rows: Johor, Kedah. Other values may exist. The newest rows are for 2023.");
+    expect(toolResults(ai.seen[1]!)[0]).toBe("No rows match that query. state in the catalogue: such as 'Johor'. state in the newest 150 rows: Johor, Kedah. Other values may exist. The newest rows are for 2023.");
   });
 
   it("does not call it an outage when only the explanation fails", async () => {
@@ -568,5 +600,30 @@ describe("the rest of the app", () => {
 
   it("does not take figures from the question for figures from the model", () => {
     expect(statesFigures("There is no data on RON95 for 13 states.", "RON95 prices in 13 states?")).toBe(false);
+  });
+});
+
+describe("a question about which datasets there are", () => {
+  it.each(["Which datasets cover unemployment?", "What datasets do you have on fuel?", "Are there any crime datasets?", "Which dataset has rainfall by state?",
+    "What data do you have on tourism?", "Show me population datasets", "Set data apa yang ada tentang inflasi?", "Senaraikan dataset pengangguran"])("is %j", (q) => expect(asksForDatasets(q)).toBe(true));
+  it.each(["What is the latest unemployment rate?", "What does the data say about inflation?", "How has RON95 changed over the past year?", "Which state had the highest rate in the latest data?",
+    "Berapakah kadar pengangguran terkini?"])("is not %j", (q) => expect(asksForDatasets(q)).toBe(false));
+
+  it("is answered from the catalogue, without reading rows", async () => {
+    const net = world();
+    const ai = script(say("One fits:\n\n- **Labour force by state**, quarterly [1]"));
+    const { of, last } = await run(ai, { question: "Which datasets cover unemployment?" });
+    expect(net.reads()).toEqual([]);
+    expect(ai.seen).toHaveLength(1);
+    expect(ai.seen[0]).not.toHaveProperty("tools");
+    expect(of("text")[0].text).toBe("One fits:\n\n- **Labour force by state**, quarterly [1]");
+    expect(last).toMatchObject({ type: "done", stop_reason: "stop" });
+  });
+
+  it("shows an error, not raw text, when the model writes a tool call", async () => {
+    world();
+    const { of, last } = await run(script(say('<|tool_call>call:search_catalogue{}<tool_call|>')), { question: "Which datasets cover unemployment?" });
+    expect(of("text")).toEqual([]);
+    expect(last).toMatchObject({ type: "error", error: { code: "no_answer" } });
   });
 });

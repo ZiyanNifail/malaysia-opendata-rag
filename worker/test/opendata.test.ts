@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { describe as describeDatasets } from "../src/catalogue";
-import { BadQuery, buildQuery, cache, fetchRows, type Limits, type Query, readPeriod, showPeriod, tidy, toCsv, toTable } from "../src/opendata";
+import { type Dataset, describe as describeDatasets } from "../src/catalogue";
+import { BadQuery, buildQuery, cache, fetchRows, type Limits, type Query, readPeriod, showPeriod, tidy, toCsv, toTable, trends, unreadFigures } from "../src/opendata";
 import { CPI, LABOUR, LABOUR_ROWS, LOOKUP, PEOPLE, RATES } from "./fixtures";
 import { route } from "./helpers";
 
@@ -79,8 +79,14 @@ describe("building a query", () => {
   });
 
   it("limits the number of rows", () => {
-    expect(sent(LABOUR, { limit: 5_000 }).limit).toBe("100");
+    expect(sent(LABOUR, { limit: 5_000 }).limit).toBe("150");
     expect(sent(LABOUR, { limit: "16" }).limit).toBe("16");
+  });
+
+  it("reads all rows since a date, and the weekly figure in force on it", () => {
+    expect(sent(LABOUR, { date_from: "2025-01-01", limit: 5 })).toMatchObject({ limit: "150", date_start: "2025-01-01@date" });
+    expect(sent(LABOUR, { date_from: "2025-01-01", limit: 5, sort_by: "u_rate" }).limit).toBe("5");
+    expect(sent({ ...LABOUR, frequency: "weekly" }, { date_from: "2025-12-27" }).date_start).toBe("2025-12-21@date");
   });
 
   it("does without a date where a dataset has none", () => {
@@ -102,7 +108,7 @@ describe("building a query", () => {
     ["a value that would add a condition", { filters: { state: "Sabah@state,1@lf" } }, "cannot filter on"],
     ["a date that does not exist", { date_from: "2026-02-31" }, "date_from must be a date such as 2026-07-01"],
     ["a range that ends before it starts", { date_from: "2026", date_to: "2025" }, "date_from (2026-01-01) is after date_to (2025-12-31)."],
-    ["a limit of nothing", { limit: 0 }, "limit must be a whole number from 1 to 100"],
+    ["a limit of nothing", { limit: 0 }, "limit must be a whole number from 1 to 150"],
     ["a limit in words", { limit: "all" }, "limit must be a whole number"],
   ])("refuses %s and says what is allowed", (_, args, message) => expect(refusal(args)).toContain(message));
 });
@@ -243,5 +249,35 @@ describe("describing datasets to the model", () => {
     expect(text).toContain("Old copy that is no longer updated");
     expect(text).toContain("Codes: 01 Food & Beverages, 02 Alcoholic Beverages & Tobacco");
     expect(text).toContain("Codes: as in [2]");
+  });
+});
+
+describe("how figures moved", () => {
+  const FUEL = { ...LABOUR, frequency: "WEEKLY", columns: ["date", "series_type", "ron95"].map((name) => ({ name, title: name, about: "" })) } as Dataset;
+  const week = (date: string, series_type: string, ron95: number | null) => ({ date, series_type, ron95 });
+  it("is worked out from the oldest to the newest row, for each kind of row", () => {
+    const rows = [week("2026-12-24", "level", 3.37), week("2026-12-24", "change", 0), week("2026-10-08", "level", 4.67), week("2026-10-08", "change", 0.15),
+      week("2025-12-25", "level", 2.56), week("2025-12-25", "change", 0)];
+    const lines = trends(toTable(FUEL, rows));
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatch(/^ron95 for level ROSE by 0\.81, from 2\.56 \(.+\) to 3\.37 \(.+\)\. Highest 4\.67 \(.+\), lowest 2\.56/);
+    expect(lines[1]).toMatch(/^ron95 for change is the same, 0, in /);
+  });
+  it("says that a figure fell, and skips gaps", () => {
+    const [line] = trends(toTable(FUEL, [week("2026-03-05", "level", null), week("2026-02-05", "level", 2), week("2026-01-01", "level", 3)]));
+    expect(line).toMatch(/^ron95 FELL by 1, from 3 /);
+  });
+  it("is left out for one date, and for rows of one date that nothing tells apart", () => {
+    expect(trends(toTable(FUEL, [week("2026-01-01", "level", 3), week("2026-01-01", "change", 1)]))).toEqual([]);
+    expect(trends(toTable(FUEL, [week("2026-02-05", "level", 3), week("2026-01-01", "level", 1), week("2026-01-01", "level", 2)]))).toEqual([]);
+  });
+});
+
+describe("figures that were not read", () => {
+  const table = toTable(LABOUR, [{ date: "2026-07-01", state: "Sabah", lf: 2190.4, u_rate: 5.8 }, { date: "2026-04-01", state: "Sabah", lf: 2150, u_rate: 6.25 }]);
+  it("are found among figures from the rows, their differences and changes in percent", () => {
+    expect(unreadFigures("5.8% [1], down 0.45 from 6.25, or 6.3 rounded. The labour force is 2,190.4, up 1.9% or 40.4.", [table])).toEqual([]);
+    expect(unreadFigures("It was 3.12 a year ago and is 5.8 in Q3 2026 [1].", [table])).toEqual(["3.12"]);
+    expect(unreadFigures("Three states, 16 rows, 2026.", [])).toEqual([]);
   });
 });

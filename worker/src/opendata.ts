@@ -2,7 +2,8 @@
 import { dateColumn, type Dataset } from "./catalogue";
 
 const API = "https://api.data.gov.my/data-catalogue/";
-export const MAX_ROWS = 100;
+/** Enough for a year of weekly figures when each week also has a row for its change. */
+export const MAX_ROWS = 150;
 const DEFAULT_ROWS = 20;
 const MAX_BYTES = 256 * 1024;
 const TIMEOUT_MS = 20_000;
@@ -62,7 +63,11 @@ export interface Query {
   columns: string[];
   /** Columns the rows were narrowed by, so that a query without rows can be explained. */
   narrowedBy: string[];
+  /** The first date that was asked for, or "". */
+  since: string;
 }
+/** The day some days before a date such as 2026-01-01. */
+export const daysBefore = (date: string, days: number) => new Date(Date.parse(date) - days * 86_400_000).toISOString().slice(0, 10);
 const PARAMETERS = ["dataset_id", "filters", "date_from", "date_to", "sort_by", "descending", "columns", "limit"];
 const given = (value: unknown) => value !== undefined && value !== null && value !== "";
 
@@ -73,7 +78,7 @@ export function buildQuery(dataset: Dataset, args: Record<string, unknown>): Que
   const column = columnFinder(dataset);
   const date = dateColumn(dataset);
   const filters: [string, string][] = [];
-  let [from, to] = ["", ""];
+  let [from, to, since] = ["", "", ""];
 
   for (const [name, value] of Object.entries(readFilters(args.filters))) {
     const col = column(name);
@@ -87,7 +92,12 @@ export function buildQuery(dataset: Dataset, args: Record<string, unknown>): Que
   }
   if (given(args.date_from) || given(args.date_to)) {
     if (!date) throw new BadQuery("This dataset has no date column, so leave out date_from and date_to.");
-    if (given(args.date_from)) [from] = period("date_from", String(args.date_from));
+    if (given(args.date_from)) {
+      [from] = period("date_from", String(args.date_from));
+      since = from;
+      // A weekly figure holds for the days after it, so the one in force on a day can be six days older.
+      if (dataset.frequency?.toLowerCase() === "weekly") from = daysBefore(from, 6);
+    }
     if (given(args.date_to)) [, to] = period("date_to", String(args.date_to));
   }
   if (from && to && from > to) throw new BadQuery(`date_from (${from}) is after date_to (${to}).`);
@@ -98,7 +108,8 @@ export function buildQuery(dataset: Dataset, args: Record<string, unknown>): Que
   // date itself or ranks everything since a date.
   const newestFirst = date && (given(args.sort_by) ? sortBy !== date && !from : true);
   const sort = [newestFirst && `-${date}`, given(args.sort_by) && `${sign}${sortBy}`].filter(Boolean).join(",");
-  const limit = readLimit(args.limit);
+  // Rows come newest first, so a small limit would cut off the start that was asked for.
+  const limit = since && !given(args.sort_by) ? Math.max(readLimit(args.limit), MAX_ROWS) : readLimit(args.limit);
 
   const params = new URLSearchParams({ id: dataset.dataset_id, limit: String(limit) });
   // ifilter ignores upper and lower case but takes a single condition.
@@ -113,6 +124,7 @@ export function buildQuery(dataset: Dataset, args: Record<string, unknown>): Que
     limit,
     columns: chosen.length ? [...new Set([date, ...filtered, sortBy, ...chosen])].filter((c) => c !== undefined) : [],
     narrowedBy: [...filtered, ...(from || to ? [date!] : [])],
+    since,
   };
 }
 
@@ -122,7 +134,7 @@ export function sampleQuery(dataset: Dataset, columns: string[]): Query {
   const params = new URLSearchParams({ id: dataset.dataset_id, limit: String(MAX_ROWS) });
   if (date) params.set("sort", `-${date}`);
   params.set("include", [...new Set([...(date ? [date] : []), ...columns])].join(","));
-  return { url: `${API}?${params}`, limit: MAX_ROWS, columns: [], narrowedBy: [] };
+  return { url: `${API}?${params}`, limit: MAX_ROWS, columns: [], narrowedBy: [], since: "" };
 }
 
 /** Rows are shown as "01 Food & Beverages", while the API knows only "01". */
@@ -304,6 +316,54 @@ export function toTable(dataset: Dataset, rows: Row[], chosen: string[] = []): T
     lastDate: dates.at(-1) ?? "",
     ...(dates.length ? { oldest: showPeriod(dates[0]!, dataset.frequency), newest: showPeriod(dates.at(-1)!, dataset.frequency) } : {}),
   };
+}
+
+const MAX_TRENDS = 8;
+
+/** How each figure moved from the oldest to the newest row, in words. Rows come newest first, and a model that
+ *  reads them from the top says that a price fell when it rose. So the direction is worked out here. */
+export function trends({ columns, rows, dates }: Table): string[] {
+  if (new Set(dates).size < 2) return [];
+  const order = rows.map((row, i) => ({ row, date: dates[i]! })).sort((a, b) => a.date.localeCompare(b.date));
+  const texts = columns.map((_, i) => i).slice(1).filter((i) => rows.some((row) => typeof row[i] === "string" && row[i] !== ""));
+  const kinds = texts.filter((i) => rows.some((row) => row[i] !== rows[0]![i]));
+  const groups = new Map<string, typeof order>();
+  for (const one of order) {
+    const key = kinds.map((i) => one.row[i]).join(", ");
+    groups.set(key, [...(groups.get(key) ?? []), one]);
+  }
+  const lines: string[] = [];
+  for (const [name, all] of groups) {
+    if (new Set(all.map((one) => one.date)).size !== all.length) return []; // rows of one date that nothing tells apart
+    columns.forEach((column, i) => {
+      if (i === 0 || texts.includes(i)) return;
+      const points = all.filter(({ row }) => typeof row[i] === "number").map(({ row }) => ({ value: row[i] as number, when: row[0] }));
+      if (points.length < 2) return;
+      const [first, last] = [points[0]!, points.at(-1)!];
+      const by = tidy(Math.abs(last.value - first.value));
+      const [high, low] = [points.reduce((a, b) => (b.value > a.value ? b : a)), points.reduce((a, b) => (b.value < a.value ? b : a))];
+      const moved = by === 0 ? `is the same, ${last.value}, in ${first.when} and ${last.when}`
+        : `${last.value > first.value ? "ROSE" : "FELL"} by ${by}, from ${first.value} (${first.when}) to ${last.value} (${last.when})`;
+      lines.push(`${column.name}${name && ` for ${name}`} ${moved}. Highest ${high.value} (${high.when}), lowest ${low.value} (${low.when}).`);
+    });
+  }
+  return lines.length > MAX_TRENDS ? [] : lines;
+}
+
+/** The figures with decimals in a text that are neither in the rows nor the difference or percentage change of
+ *  two of them. Whole numbers are left out, as they are mostly dates and counts. */
+export function unreadFigures(text: string, tables: Table[]): string[] {
+  const figures = new Set((text.replace(/\[[\d,\s\u2013-]+\]/g, "").match(/\d[\d,]*\.\d+/g) ?? []));
+  if (!figures.size) return [];
+  const columns = tables.flatMap(({ columns: names, rows }) => names.map((_, i) => [...new Set(rows.map((row) => row[i]).filter((v) => typeof v === "number"))]));
+  const inText = tables.map(({ rows }) => rows.map((row) => row.filter((v) => typeof v === "string").join(" ")).join(" ")).join(" ");
+  return [...figures].filter((figure) => {
+    const value = Number(figure.replace(/,/g, ""));
+    const half = 0.5 / 10 ** (figure.length - figure.indexOf(".") - 1) + 1e-9;
+    const near = (n: number) => Math.abs(Math.abs(n) - value) <= half;
+    if (inText.includes(figure) || columns.some((values) => values.some(near))) return false;
+    return !columns.some((values) => values.some((a) => values.some((b) => near(a - b) || (b !== 0 && near(((a - b) / b) * 100)))));
+  });
 }
 
 const csvCell = (cell: Cell) => (/[",\n]/.test(String(cell)) ? `"${String(cell).replace(/"/g, '""').replace(/\s+/g, " ")}"` : String(cell));
