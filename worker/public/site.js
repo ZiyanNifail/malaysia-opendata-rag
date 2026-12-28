@@ -22,7 +22,7 @@ export function setup(tools) {
 export function meta({ stats, facets }) {
   const { $, el, count } = kit;
   const option = (value, label) => el("label", {},
-    el("input", { type: "radio", name: "category", value, checked: !value, className: "hush" }), el("span", {}, label));
+    el("input", { type: "radio", name: "category", value, defaultChecked: !value, className: "hush" }), el("span", {}, label));
   const inputs = [option("", `All ${count(stats.documents)} datasets`), ...(facets.category ?? []).map((name) => option(name, name))];
   for (const { firstChild } of inputs) firstChild.setAttribute("form", "ask");
   $("topics").append(...inputs);
@@ -34,6 +34,8 @@ export function asked() {
   kit.$("steps").hidden = true;
   kit.$("chart").hidden = true;
 }
+
+export const reset = asked;
 
 export function changed(state, { done }) {
   const { $, el } = kit;

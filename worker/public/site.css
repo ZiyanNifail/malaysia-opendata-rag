@@ -25,16 +25,16 @@ body { display: grid; grid-template-columns: 12.5rem minmax(0, 1fr); }
 #apps { margin: 1rem 0.875rem 0; }
 #apps ul { position: static; width: auto; margin-inline: -0.875rem; background: none; color: inherit; box-shadow: none; padding: 0.25rem 0; }
 
-#desk { display: flex; flex-direction: column; min-width: 0; padding: 1.25rem clamp(1.125rem, 2.4vw, 2.125rem); }
-#ask > label { display: block; margin-bottom: 0.375rem; font-size: 0.9375rem; color: var(--soft); }
-.asked #ask > label { position: absolute; clip-path: inset(50%); }
-.box { display: flex; align-items: flex-end; padding: 0.3125rem; border: 2px solid var(--ink); border-radius: 6px; }
+#desk { display: flex; flex-direction: column; min-width: 0; padding: 0 clamp(1.125rem, 2.4vw, 2.125rem); }
+.box { padding: 0.3125rem; border: 2px solid var(--ink); border-radius: 6px; }
 .box:focus-within { outline: 3px solid var(--rail); outline-offset: 1px; }
 #question { flex: 1; min-width: 0; padding: 0.625rem 0.875rem; background: none; border: 0; font-size: 1.25rem; line-height: 1.4; }
 #question:focus-visible { outline: none; }
-#submit { min-height: 3rem; border-radius: 3px; font-size: 1.125rem; }
-.progress { position: absolute; inset: auto 0 -8px; border-radius: 2px; }
+#fresh { border: 0; border-radius: 3px; background: var(--rail); color: var(--on-rail); }
+#fresh:hover { background: color-mix(in srgb, var(--rail) 85%, #000); }
+#submit { border-radius: 3px; font-size: 1.125rem; }
 
+#asked { width: fit-content; max-width: min(85%, 40rem); margin: 0 0 1.5rem auto; padding: 0.625rem 1rem; background: var(--mark); color: var(--on-mark); border-radius: 6px 6px 0 6px; font-size: 1.125rem; font-weight: 600; line-height: 1.35; text-wrap: pretty; }
 main { flex: 1; padding: 1.75rem 0 2.5rem; }
 #start h2 { max-width: 17ch; margin: 1rem 0 1.5rem; font-size: clamp(2rem, 1.2rem + 3.2vw, 3.75rem); font-weight: 800; line-height: 1.05; letter-spacing: -0.03em; }
 #start ul { max-width: 50rem; }
@@ -83,16 +83,16 @@ table { font-variant-numeric: normal; } /* this typeface spaces its tabular figu
 .row:first-child rect { fill: var(--rail); stroke: var(--ink); }
 .row:first-child { font-weight: 700; }
 
-footer { padding-top: 1rem; border-top: 1px solid var(--line); font-size: 0.875rem; color: var(--soft); }
+footer { padding-block: 1rem 0.5rem; border-top: 1px solid var(--line); font-size: 0.875rem; color: var(--soft); }
 
 @media (max-width: 68rem) { #result { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 48rem) {
-  body { display: block; }
+  body { display: flex; flex-direction: column; }
+  #desk { flex: 1; }
   #rail { position: static; height: auto; padding: 0.875rem 0 0.75rem; }
   #rail h1 { padding: 0 1.125rem; margin-bottom: 0.5rem; }
   #topics { display: flex; overflow-x: auto; padding: 0.25rem 1.125rem 0.375rem; scrollbar-width: none; }
   #topics label { flex: none; }
   #apps { margin: 0.25rem 1.125rem 0; }
-  #question { font-size: 1.125rem; }
-  #submit { min-width: 4.5rem; padding-inline: 1rem; }
+  #question { padding-inline: 0.625rem; font-size: 1.0625rem; }
 }
