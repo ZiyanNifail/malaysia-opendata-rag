@@ -33,6 +33,9 @@ PAGE = "https://data.gov.my/data-catalogue/"
 API_PAUSE = 15.0  # the API allows 4 requests a minute
 #: Datasets the API holds no rows for although data.gov.my lists them as available. `--check-all` looks for more.
 KNOWN_EMPTY = frozenset({"population_district"})
+#: Files with an odd name are left out. More than this many means that the ids changed, so the run stops
+#: instead of removing those datasets from the index.
+MAX_REFUSED = 5
 
 _FILE = re.compile(r"^[^/]+/data-catalogue/([^/]+)\.json$")
 _ID = re.compile(r"^[a-z0-9]+(?:[_-][a-z0-9]+)*$")
@@ -90,10 +93,15 @@ def fetch_documents(client: httpx.Client, *, check_all: bool = False,
     about the doubtful ones. Those marked `exclude_openapi` are no longer updated in the API: most are gone,
     but for a few it still returns an old copy, sometimes the only source for a question."""
     catalogue = fetch_metadata(client)
+    refused = sorted(i for i in catalogue if not _ID.match(i))
+    if len(refused) > MAX_REFUSED:
+        raise RuntimeError(f"{len(refused)} dataset ids, such as {refused[0]!r}, are ones the Worker would refuse to query. "
+                           "The way data.gov.my writes them may have changed.")
+    for dataset_id in refused:  # a stray file, such as "hies_state copy.json"
+        log.warning("left out %r: the Worker would refuse to query that id", dataset_id)
+        del catalogue[dataset_id]
     skipped, old_copies = [], []
     for dataset_id, meta in sorted(catalogue.items()):
-        if not _ID.match(dataset_id):
-            raise RuntimeError(f"Unexpected dataset id {dataset_id!r}: the Worker would refuse to query it.")
         row, excluded = None, meta["exclude_openapi"]
         if check_all or excluded or dataset_id in KNOWN_EMPTY:
             row = newest_row(client, dataset_id, meta)

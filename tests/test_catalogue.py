@@ -224,9 +224,15 @@ def test_an_api_fault_during_the_check_fails_the_run_instead_of_dropping_the_dat
         list(fetch_documents(httpx.Client(transport=httpx.MockTransport(answer)), sleep=lambda s: None))
 
 
-def test_an_id_the_worker_would_refuse_is_reported():
-    with pytest.raises(RuntimeError, match="Unexpected dataset id"):
-        fetch(catalogue={"BAD ID!": CPI})
+def test_a_stray_file_is_left_out_and_reported(caplog):
+    docs = fetch(catalogue={"cpi": CPI, "cpi copy": CPI})
+    assert list(docs) == ["cpi"]
+    assert "left out 'cpi copy'" in caplog.text
+
+
+def test_many_ids_the_worker_would_refuse_stop_the_run():
+    with pytest.raises(RuntimeError, match="6 dataset ids, such as 'BAD 0'"):
+        fetch(catalogue={"cpi": CPI, **{f"BAD {i}": CPI for i in range(6)}})
 
 
 def test_row_columns_missing_from_the_metadata_are_kept():
