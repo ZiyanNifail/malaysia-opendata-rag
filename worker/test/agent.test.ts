@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { statesFigures } from "../src/agent";
+import { asksForDatasets, statesFigures } from "../src/agent";
 import type { Dataset } from "../src/catalogue";
 import app from "../src/index";
 import { details } from "../public/site.js";
@@ -600,5 +600,30 @@ describe("the rest of the app", () => {
 
   it("does not take figures from the question for figures from the model", () => {
     expect(statesFigures("There is no data on RON95 for 13 states.", "RON95 prices in 13 states?")).toBe(false);
+  });
+});
+
+describe("a question about which datasets there are", () => {
+  it.each(["Which datasets cover unemployment?", "What datasets do you have on fuel?", "Are there any crime datasets?", "Which dataset has rainfall by state?",
+    "What data do you have on tourism?", "Show me population datasets", "Set data apa yang ada tentang inflasi?", "Senaraikan dataset pengangguran"])("is %j", (q) => expect(asksForDatasets(q)).toBe(true));
+  it.each(["What is the latest unemployment rate?", "What does the data say about inflation?", "How has RON95 changed over the past year?", "Which state had the highest rate in the latest data?",
+    "Berapakah kadar pengangguran terkini?"])("is not %j", (q) => expect(asksForDatasets(q)).toBe(false));
+
+  it("is answered from the catalogue, without reading rows", async () => {
+    const net = world();
+    const ai = script(say("One fits:\n\n- **Labour force by state**, quarterly [1]"));
+    const { of, last } = await run(ai, { question: "Which datasets cover unemployment?" });
+    expect(net.reads()).toEqual([]);
+    expect(ai.seen).toHaveLength(1);
+    expect(ai.seen[0]).not.toHaveProperty("tools");
+    expect(of("text")[0].text).toBe("One fits:\n\n- **Labour force by state**, quarterly [1]");
+    expect(last).toMatchObject({ type: "done", stop_reason: "stop" });
+  });
+
+  it("shows an error, not raw text, when the model writes a tool call", async () => {
+    world();
+    const { of, last } = await run(script(say('<|tool_call>call:search_catalogue{}<tool_call|>')), { question: "Which datasets cover unemployment?" });
+    expect(of("text")).toEqual([]);
+    expect(last).toMatchObject({ type: "error", error: { code: "no_answer" } });
   });
 });
