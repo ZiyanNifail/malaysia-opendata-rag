@@ -2,7 +2,7 @@
 
 Ask a question about Malaysia in English or Malay. DataMY finds the right official dataset on data.gov.my, reads its rows live and answers with the figures, showing the rows it used and a link to the dataset.
 
-**Live:** https://datamy.ziyannifail1011.workers.dev
+**Live:** https://datamy.nifail-rag.workers.dev
 
 Questions to try:
 
